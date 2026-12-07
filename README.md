@@ -138,9 +138,6 @@ For file paths, manual installation, and build instructions, see [BUILDING.md](B
 - **Stock firmware auto-updates must be blocked**  
   If stock firmware Slot B receives a vendor OTA update, the loader in its writable area could be overwritten.
   Blocking automatic stock firmware updates is recommended during installation.
-- **Direct Ethernet link required**  
-  The web UI listens only on `127.0.0.1` with a per-session token.
-  Device transfers over Ethernet are authenticated per session (unencrypted), so always use an isolated direct cable.
 
 ---
 
