@@ -32,7 +32,7 @@
 - **LAN ケーブル**  
   PC とルーターの **LAN1** を直結します（間にハブや他の機器を入れないでください）。
 - **OpenWrt イメージ**  
-  Air ターミナル 6 用の **`sysupgrade.bin`** と、配布元の **SHA-256** ハッシュ値。
+  Air ターミナル 6 用の **`sysupgrade.bin`** と、配布元の **SHA-256** ハッシュ値（テストビルドは [choc-ban-chan/openwrt Releases](https://github.com/choc-ban-chan/openwrt/releases) で入手できます）。
 
 ---
 

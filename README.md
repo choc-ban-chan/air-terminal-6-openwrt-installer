@@ -31,7 +31,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 - **Ethernet cable**  
   Connects your computer directly to **LAN1** (do not connect other devices on this link).
 - **OpenWrt image**  
-  An Air Terminal 6 **`sysupgrade.bin`** image and its **SHA-256** checksum.
+  An Air Terminal 6 **`sysupgrade.bin`** image and its **SHA-256** checksum (test builds are available in [choc-ban-chan/openwrt Releases](https://github.com/choc-ban-chan/openwrt/releases)).
 
 ---
 
