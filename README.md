@@ -40,9 +40,9 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 ### 1. Launch the installer
 
 - **macOS**  
-  Run **`Air6 Installer.command`**.
+  Run **`Start Installer (macOS).command`**.
 - **Windows**  
-  Run **`Air6 Installer.bat`** *(requires Python 3.9+ installed)*.
+  Run **`Start Installer (Windows).bat`** *(requires Python 3.9+ installed)*.
 - **Linux**  
   Run **`installer/air6-web-ui.py`** with Python 3.9+.
 
@@ -231,11 +231,10 @@ Run `python3 installer/air6-install.py --help` for full options, including offli
 
 ## Tested Status & Limitations
 
-- **Verified on real hardware (macOS host, Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)**  
-  - Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, and software reboot.
-  - Standard OpenWrt `sysupgrade` (both keeping and resetting settings) with `p46` user storage preserved.
-  - Clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, and full stock firmware restoration from backup.
-  - Automatic fallback to stock Slot B when an OpenWrt boot does not complete, followed by recovery to OpenWrt on the next power cycle.
+- **Verified on real hardware (Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)**  
+  - **macOS host**: Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, software reboot, standard OpenWrt `sysupgrade` (keep/reset with `p46` preserved), clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, full stock firmware restoration from backup, and automatic fallback to stock Slot B on incomplete boot.
+  - **Windows 11 host**: `Start Installer (Windows).bat` launcher, Web GUI, COM port auto-detection (with Silicon Labs CP210x driver), automatic UART early-shell connection, direct Ethernet transfer, and Slot A/B switching.
 - **Not yet verified on real hardware**  
-  - Windows and Linux hosts (Linux has only been tested in an ARM64 VM).
+  - Linux host (tested in an ARM64 VM only).
+  - Full first-time install/rollback flow on Windows 11.
   - Other Air Terminal 6 hardware revisions or other stock firmware versions.

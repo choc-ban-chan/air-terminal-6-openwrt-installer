@@ -41,9 +41,9 @@
 ### 1. インストーラーを起動する
 
 - **macOS**  
-  **`Air6 Installer.command`** を実行します。
+  **`Start Installer (macOS).command`** を実行します。
 - **Windows**  
-  **`Air6 Installer.bat`** を実行します *（Python 3.9 以降の事前インストールが必要）*。
+  **`Start Installer (Windows).bat`** を実行します *（Python 3.9 以降の事前インストールが必要）*。
 - **Linux**  
   Python 3.9 以降で **`installer/air6-web-ui.py`** を実行します。
 
@@ -230,11 +230,10 @@ OpenWrt のクリーン再インストールでは、導入済みの起動フッ
 
 ## 動作確認状況と制限事項
 
-- **実機で確認済み（macOS ホスト、Air ターミナル 6、Slot B `1.01.46` / Slot A `1.01.52`）**  
-  - 自動 UART 接続、4 分割・3 分割インストール、無人コールドブート、ソフトウェア再起動。
-  - 標準の OpenWrt `sysupgrade`（設定保持・設定リセットの両方、`p46` ユーザー領域の保持を確認）。
-  - クリーン再インストール、ユーザー領域フォーマット、Slot A/B 切替、純正ファームウェア自動更新のブロック／許可、バックアップからの純正ファームウェア完全復元。
-  - OpenWrt 起動未完了時の純正 Slot B への自動フォールバックと、次回電源入れ直し時の OpenWrt 復帰。
+- **実機で確認済み（Air ターミナル 6、Slot B `1.01.46` / Slot A `1.01.52`）**  
+  - **macOS ホスト**: 自動 UART 接続、4 分割・3 分割インストール、無人コールドブート、ソフトウェア再起動、標準 `sysupgrade`（設定保持・リセット両方、`p46` 保持）、クリーン再インストール、ユーザー領域フォーマット、Slot A/B 切替、純正ファームウェア自動更新ブロック／許可、バックアップからの純正ファームウェア完全復元、および起動未完了時の Slot B 自動フォールバック。
+  - **Windows 11 ホスト**: `Start Installer (Windows).bat` 起動、Web GUI、COM ポート自動検出（Silicon Labs CP210x ドライバ使用）、自動 UART early shell 接続、直結 LAN 通信、および Slot A/B 切替。
 - **実機未確認**  
-  - Windows および Linux ホスト環境（Linux は ARM64 VM 内でのみ検証済み）。
+  - Linux ホスト環境（ARM64 VM 内でのみ検証済み）。
+  - Windows 11 での初回インストール／純正復元のフル通し実行。
   - 他の Air ターミナル 6 ハードウェアリビジョンや他の純正ファームウェアバージョン。

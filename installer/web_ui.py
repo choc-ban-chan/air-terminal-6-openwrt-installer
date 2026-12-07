@@ -445,6 +445,9 @@ class App:
                     result = device.device_format_data(session, self.runtime)
                 elif action == 'boot-slot':
                     result = device.device_boot_slot(session, params['slot'])
+                    with self.lock:
+                        if self.snapshot and 'inspection' in self.snapshot:
+                            self.snapshot['inspection'].setdefault('boot_control', {})['preferred_slot'] = params['slot']
                 else:
                     result = device.device_rollback(session, backup, self.runtime)
                     with self.lock:
@@ -452,7 +455,7 @@ class App:
                 with self.lock:
                     job['result'] = result
                     job['status'], job['phase'] = 'running', 'finishing'
-                    if action in ('install', 'reflash', 'format-data', 'boot-slot', 'rollback'):
+                    if action in ('install', 'reflash', 'format-data', 'rollback'):
                         self.snapshot = None
             with self.lock:
                 job['status'], job['phase'] = 'complete', 'complete'
