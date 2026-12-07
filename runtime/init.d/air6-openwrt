@@ -1,0 +1,10 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+START=00
+
+boot() {
+    # The C backend independently verifies the complete Stock B context.
+    [ "$(cat /proc/1/comm)" = procd ] || return 0
+    /usr/libexec/air6-autoboot || logger -t air6-openwrt 'Continuing Stock B startup'
+    return 0
+}

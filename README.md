@@ -1,0 +1,241 @@
+# OpenWrt Installer for SoftBank Air Terminal 6
+
+[日本語](README.ja.md) · [Technical & Build Guide](BUILDING.md) · [Sources & Licenses](PROVENANCE.md)
+
+Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBank Air Terminal 6** — without opening the case, without SP Flash Tool, and without vendor signing keys.
+
+### Key Features
+
+- **Boots unsigned standard OpenWrt**  
+  Keeps the stock verified boot chain intact instead of relying on leaked test keys or proprietary flash tools.
+- **Preserves stock firmware & bootloaders**  
+  Keeps the stock bootloaders, calibration data, and both read-only stock firmware slots.
+  The boot hook and loader are installed only in Slot B's writable area, and you can restore stock firmware from your backup.
+- **Standard OpenWrt upgrades after install**  
+  Once installed, future updates use normal OpenWrt `sysupgrade` (via LuCI or SSH) — no USB cable needed.
+- **Guided browser wizard (+ CLI)**  
+  Automates UART setup, partitioning, backup, and recovery.
+
+---
+
+## Requirements
+
+- **SoftBank Air Terminal 6**  
+  Tested on stock firmware Slot B `1.01.46` / Slot A `1.01.52`.
+- **Computer (macOS, Windows, or Linux)**  
+  Python 3.9+ and a web browser. Uses Python's standard library only — no `pip install` and no admin/root privileges required.
+- **USB-TTL serial adapter** (e.g. CP2104)  
+  Wired to the router's **bottom micro-USB port (next to the SIM slot)**.
+  That port carries raw TTL UART (`115200 8N1`, `D-`: RX, `D+`: TX, `GND`: GND).
+  **Do not connect a standard micro-USB cable directly between this port and a PC** — doing so may damage the router or your PC.
+- **Ethernet cable**  
+  Connects your computer directly to **LAN1** (do not connect other devices on this link).
+- **OpenWrt image**  
+  An Air Terminal 6 **`sysupgrade.bin`** image and its **SHA-256** checksum.
+
+---
+
+## Quick Start (Web GUI)
+
+### 1. Launch the installer
+
+- **macOS**  
+  Run **`Air6 Installer.command`**.
+- **Windows**  
+  Run **`Air6 Installer.bat`** *(requires Python 3.9+ installed)*.
+- **Linux**  
+  Run **`installer/air6-web-ui.py`** with Python 3.9+.
+
+Keep the terminal window open while using the browser UI.  
+You can switch between **EN** and **日本語** in the top-right corner.
+
+### 2. Install OpenWrt
+
+> **Note**: Never unplug power during a write.  
+> Keep your stock firmware backup in a safe place outside this folder — you need it to restore stock firmware later.
+
+Select **Install OpenWrt** on the home screen and follow the on-screen steps:
+
+1. **Prepare**  
+   Connect your USB-TTL serial adapter to the bottom micro-USB port and connect **LAN1** directly to your computer.
+   Set your wired Ethernet adapter to a static IP (`192.168.3.250`, subnet mask `255.255.255.0`, Router/Gateway blank).
+2. **Connect**  
+   Confirm the auto-detected UART port and Ethernet IP, then click **Connect**.
+   Unplug and replug the router's power cable when prompted — the installer enters maintenance mode automatically (~90 seconds).
+3. **Image**  
+   Select your `sysupgrade.bin` and optionally paste the release SHA-256 to verify it.
+4. **Storage**  
+   Choose a partition layout (see table below).
+   You can also adjust the OpenWrt kernel (FIT) partition size if needed.
+   If stock firmware logs exceed 512 MiB, increase the stock firmware data & logs size as prompted.
+5. **Backup**  
+   Choose a folder to save your stock firmware backup (about 3 GiB) and keep **Block automatic stock firmware updates** enabled (recommended).  
+   *(If you already have a verified backup for this unit, you can check **Skip stock firmware backup** after reading the warning.)*
+6. **Install**  
+   Review the summary and start.
+   Keep power and both cables connected until **Installation complete** appears.
+7. **Done**  
+   Unplug the USB cable, restart the router, and set your Ethernet adapter back to **DHCP (Automatic)**.
+   After about 1 minute, open [http://192.168.1.1](http://192.168.1.1) in your browser to confirm OpenWrt is running and complete initial setup in LuCI.
+   *(If your image does not include LuCI, connect via `ssh root@192.168.1.1` instead.)*
+
+### Storage Layouts
+
+| Partition | 4-partition (Default) | 3-partition | Purpose |
+|---|---|---|---|
+| **Stock firmware (protected)** | Unchanged | Unchanged | Stock bootloaders, Slot A & B stock firmware, calibration |
+| **Stock firmware data & logs** (`p43`) | 512 MiB *(adjustable)* | 512 MiB *(adjustable)* | Stock firmware settings & diagnostic logs |
+| **OpenWrt kernel** (`p44`) | 64 MiB recommended *(adjustable)* | 64 MiB recommended *(adjustable)* | Inline FIT containing the kernel and DTB |
+| **OpenWrt system** (`p45`) | 512 MiB | ~2.4 GiB | OpenWrt rootfs, packages, and settings |
+| **OpenWrt user storage** (`p46`) | ~1.9 GiB (ext4) | — | Separate storage preserved across `sysupgrade` |
+
+Under **Adjust partition sizes**, you can check the selected FIT image size, aligned minimum, and recommended size (`max(64 MiB, 1.5x FIT size)`, rounded up to 4 MiB).  
+Normal `sysupgrade` updates do not resize partitions, so make sure future images fit within your existing partition sizes.
+
+---
+
+## Recovery & Maintenance
+
+Select **Recovery & Maintenance** on the home screen (uses the same **Prepare → Connect** steps) to:
+
+- **Reinstall OpenWrt**  
+  Clean-reinstall `sysupgrade.bin` and reset OpenWrt settings while keeping stock firmware and OpenWrt user storage (`p46`).
+- **Format User Storage**  
+  Erase and reformat only OpenWrt user storage (`p46`) on a 4-partition setup.
+- **Restore Stock Firmware**  
+  Remove OpenWrt and restore stock firmware from your saved backup folder.
+- **Switch Boot Slot**  
+  Switch the next boot target between **Slot A** and **Slot B**.
+- **Stock Firmware Auto-Updates**  
+  Block or allow automatic stock firmware updates on Slot A & B.
+
+---
+
+## How Booting Works & Trade-offs
+
+### How it boots unsigned OpenWrt
+
+1. **Start signed Slot B**  
+   The existing LK bootloader starts the signed stock Slot B kernel.
+2. **Load the FIT and switch kernels**  
+   The startup hook and C loader in Slot B's writable area read the kernel and DTB from `p44` (`openwrt_kernel`), verify their format and storage boundaries, and start OpenWrt via `kexec`.
+   OpenWrt mounts its root filesystem from `p45` (`openwrt_rootfs`).
+3. **Automatic fallback on boot failure**  
+   LK counts Slot B boot attempts, and OpenWrt clears only Slot B's retry count once startup finishes.
+   If a previous OpenWrt boot did not complete and the retry count exceeds 1, the loader skips `kexec` and leaves stock Slot B running.
+
+For file paths, manual installation, and build instructions, see [BUILDING.md](BUILDING.md).
+
+### Trade-offs & limitations
+
+- **Slightly longer boot time (~60–65 seconds)**  
+  Startup goes through the stock firmware kernel before `kexec` launches OpenWrt.
+- **~15.4 MiB of reserved RAM cannot be reclaimed**  
+  Because OpenWrt starts via `kexec` rather than a cold boot, about 15.4 MiB (out of 2 GiB) of DMA / MDMA memory initialized by the bootloader and stock firmware stays reserved for safe hardware isolation.
+- **Part of eMMC stays reserved for stock firmware**  
+  Stock bootloaders, Slot A & B stock firmware, and stock firmware data & logs remain intact.
+  OpenWrt uses the remaining ~2.5 GiB freed by shrinking `user_data`.
+- **Stock firmware auto-updates must be blocked**  
+  If stock firmware Slot B receives a vendor OTA update, the loader in its writable area could be overwritten.
+  Blocking automatic stock firmware updates is recommended during installation.
+- **Direct Ethernet link required**  
+  The web UI listens only on `127.0.0.1` with a per-session token.
+  Device transfers over Ethernet are authenticated per session (unencrypted), so always use an isolated direct cable.
+
+---
+
+## CLI Usage (Advanced)
+
+To launch the web UI with custom options (for example, without auto-opening a browser or on a fixed port):
+
+```sh
+python3 installer/air6-web-ui.py --no-browser --port 8766
+```
+
+The command-line installer (`installer/air6-install.py`) does **not** automate UART or power-cycling.  
+Prepare the stock firmware early shell and a direct Ethernet link on any matching subnet (replace `<HOST_IP>` below with your host's Ethernet IP, e.g. `192.168.3.250`), then paste each command's printed `Bootstrap:` line into the router's shell.
+
+### Entering the early shell (UART, 115200 8N1)
+
+1. Power on the router and press **`Ctrl+C`** when `app gem_boot` appears to stop at the LK prompt (`] `).
+2. Boot into the early shell:
+   ```sh
+   kcmdline append init=/bin/sh
+   repeat 1 60000 help
+   ```
+3. Once the `# ` prompt appears, bring up `eth0` on the same subnet as `<HOST_IP>` (example for `192.168.3.0/24`):
+   ```sh
+   swconfig dev switch0 port 1 set link 'autoneg on'
+   swconfig dev switch0 port 2 set link 'autoneg on'
+   ip link set eth0 up
+   ip addr add 192.168.3.1/24 dev eth0
+   ```
+
+### First-time install
+
+```sh
+# 1. Inspect device
+python3 installer/air6-install.py device-inspect \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 2. Block stock firmware automatic updates (recommended before backup)
+python3 installer/air6-install.py device-fota --mode disable \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 3. Back up stock firmware (destination folder must not exist yet)
+python3 installer/air6-install.py device-backup ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 4. Install OpenWrt (4-partition default; replace EXPECTED_SHA256)
+python3 installer/air6-install.py device-install ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin --kit kit \
+    --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
+
+# 5. Select Slot B for next boot
+python3 installer/air6-install.py device-boot-slot --slot b \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+```
+
+*(For a 3-partition layout, add `--p43-sectors 1048576` and omit `--p45-sectors`. Sizes are 512-byte sectors in multiples of 8.)*
+
+### Maintenance commands
+
+```sh
+# Clean reinstall OpenWrt (keeps stock firmware and p46)
+python3 installer/air6-install.py device-reflash \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
+    --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
+
+# Format OpenWrt user storage (p46 only)
+python3 installer/air6-install.py device-format-data \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# Switch boot slot (a or b)
+python3 installer/air6-install.py device-boot-slot --slot a \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# Check or toggle stock firmware auto-updates (status / disable / enable)
+python3 installer/air6-install.py device-fota --mode status \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# Restore stock firmware from backup
+python3 installer/air6-install.py device-rollback ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+```
+
+Stock firmware restoration restores the saved Slot B writable area, user data, and partition table while retaining current NV/configuration regions.  
+A clean OpenWrt reinstall updates the kernel FIT and rootfs while keeping the installed boot hook and loader.  
+Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.
+
+---
+
+## Tested Status & Limitations
+
+- **Verified on real hardware (macOS host, Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)**  
+  - Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, and software reboot.
+  - Standard OpenWrt `sysupgrade` (both keeping and resetting settings) with `p46` user storage preserved.
+  - Clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, and full stock firmware restoration from backup.
+  - Automatic fallback to stock Slot B when an OpenWrt boot does not complete, followed by recovery to OpenWrt on the next power cycle.
+- **Not yet verified on real hardware**  
+  - Windows and Linux hosts (Linux has only been tested in an ARM64 VM).
+  - Other Air Terminal 6 hardware revisions or other stock firmware versions.

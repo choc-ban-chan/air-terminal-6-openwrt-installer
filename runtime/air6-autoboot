@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+umask 077
+tools=/usr/libexec/air6-boot
+status=0
+"$tools/air6-stock-s00" || status=$?
+case "$status" in
+    0|1) exit "$status" ;;
+esac
+# The backend may have changed hardware ownership.
+sync
+reboot -f || :
+while :; do sleep 30; done

@@ -1,0 +1,29 @@
+--- a/user/redir.c
++++ b/user/redir.c
+@@ -1,3 +1,5 @@
++#include <dlfcn.h>
++#include <errno.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -14,6 +16,20 @@
+ 
+ long syscall(long num, ...)
+ {
++	if (num == SYS_getrandom) {
++		long (*libc_syscall)(long, ...) = dlsym(RTLD_NEXT, "syscall");
++		if (!libc_syscall) {
++			errno = ENOSYS;
++			return -1;
++		}
++		va_list args;
++		va_start(args, num);
++		void *buf = va_arg(args, void *);
++		size_t len = va_arg(args, size_t);
++		unsigned int flags = va_arg(args, unsigned int);
++		va_end(args);
++		return libc_syscall(num, buf, len, flags);
++	}
+ 	if (num != SYS_kexec_load)
+ 		abort();
+ 	struct {

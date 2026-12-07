@@ -1,0 +1,240 @@
+# SoftBank Air ターミナル 6 用 OpenWrt インストーラー
+
+[English](README.md) · [ビルドと内部仕様（英語）](BUILDING.md) · [出所とライセンス（英語）](PROVENANCE.md)
+
+**SoftBank Air ターミナル 6** に、**未署名の標準 OpenWrt（`sysupgrade.bin`）** を導入・起動するためのインストーラーです。  
+本体を分解せず、SP Flash Tool もメーカー署名鍵も使いません。
+
+### 主な特徴
+
+- **未署名の標準 OpenWrt を起動できる**  
+  流出テスト鍵や専用書き換えツールに頼らず、純正ブートローダーの署名検証を保ったまま OpenWrt を起動します。
+- **純正ファームウェアとブートローダーを保護**  
+  純正ブートローダー・校正データ・読み取り専用の純正ファームウェア（Slot A/B）はそのまま残ります。
+  起動フックとローダーは Slot B の書き込み可能領域にのみ配置され、バックアップから純正ファームウェアへ復元できます。
+- **導入後は標準の `sysupgrade` で更新できる**  
+  独自形式ではなく標準の OpenWrt `sysupgrade.bin` を使うため、導入後のアップデートは LuCI や SSH からそのまま行えます。
+- **ブラウザ画面で迷わず実行できる（GUI＋CLI）**  
+  煩雑な UART 操作、パーティション構成、バックアップ、復旧を自動化しています。
+
+---
+
+## 準備するもの
+
+- **SoftBank Air ターミナル 6**  
+  純正ファームウェア Slot B `1.01.46` / Slot A `1.01.52` で動作確認済み。
+- **パソコン（macOS / Windows / Linux）**  
+  Python 3.9 以降とブラウザ。Python の標準ライブラリのみで動作するため、追加パッケージや管理者権限は不要です。
+- **USB-TTL シリアル変換アダプター**（CP2104 等）  
+  ルーター**底面の micro-USB ポート（SIM スロット横）**へ接続します。
+  このポートには USB ではなくシリアル UART（`115200 8N1` / `D-`: RX / `D+`: TX / `GND`: GND）が直接出ています。
+  **通常の micro-USB ケーブルでルーターと PC を直接接続しないでください**（故障の原因になります）。
+- **LAN ケーブル**  
+  PC とルーターの **LAN1** を直結します（間にハブや他の機器を入れないでください）。
+- **OpenWrt イメージ**  
+  Air ターミナル 6 用の **`sysupgrade.bin`** と、配布元の **SHA-256** ハッシュ値。
+
+---
+
+## かんたん手順（ブラウザ画面・推奨）
+
+### 1. インストーラーを起動する
+
+- **macOS**  
+  **`Air6 Installer.command`** を実行します。
+- **Windows**  
+  **`Air6 Installer.bat`** を実行します *（Python 3.9 以降の事前インストールが必要）*。
+- **Linux**  
+  Python 3.9 以降で **`installer/air6-web-ui.py`** を実行します。
+
+作業中はターミナルウィンドウを開いたままにしてください。  
+画面右上で **EN / 日本語** を切り替えられます。
+
+### 2. OpenWrt をインストールする
+
+> **注意**: 書き込み中は絶対に電源を切らないでください。  
+> 取得した純正ファームウェアのバックアップは、このフォルダーの外の安全な場所に保管してください（純正ファームウェアへ復元するときに必要です）。
+
+ホーム画面で **OpenWrt をインストール** を選び、画面の案内どおりに進めます：
+
+1. **準備**  
+   USB-TTL シリアル変換アダプターを底面の micro-USB ポートへ接続し、**LAN1** を PC に直結します。
+   PC の有線 LAN を固定 IP（`192.168.3.250` / サブネットマスク `255.255.255.0` / ルーター空欄）に設定します。
+2. **接続**  
+   自動検出された UART ポートと有線 LAN IP を確認して **接続する** を押します。
+   案内が出たらルーターの電源ケーブルを抜き差しすると、自動でメンテナンスモードに入ります（約 90 秒）。
+3. **イメージ**  
+   `sysupgrade.bin` を選び、必要に応じて配布元の SHA-256 を貼り付けて照合します。
+4. **構成**  
+   ストレージ構成を選びます（下表参照）。
+   必要に応じて OpenWrt カーネル（FIT）領域の容量も調整できます。
+   純正ファームウェアの診断ログ等で 512 MiB を超えている場合は、案内に従って純正ファームウェア設定・ログの容量を増やしてください。
+5. **バックアップ**  
+   純正ファームウェアのバックアップ保存先（約 3 GiB）を選び、**純正ファームウェアの自動更新を防止する（推奨）** をオンのままにします。  
+   *（すでにこの端末の純正ファームウェアのバックアップを持っている場合は、警告を確認のうえ **バックアップをスキップする** も選べます。）*
+6. **実行**  
+   内容を確認してインストールを開始します。
+   完了画面が出るまで電源とケーブルは抜かないでください。
+7. **完了**  
+   USB ケーブルを外してルーターの電源を入れ直し、PC の有線 LAN を **DHCP（自動）** に戻します。
+   約 1 分後、ブラウザで [http://192.168.1.1](http://192.168.1.1) を開いて OpenWrt の起動を確認し、LuCI で初期設定を行ってください。
+   *（LuCI が含まれないイメージの場合は `ssh root@192.168.1.1` で接続してください。）*
+
+### ストレージ構成
+
+| 領域 | 4 分割（標準） | 3 分割 | 用途 |
+|---|---|---|---|
+| **純正ファームウェア（保護）** | 変更しない | 変更しない | 純正ブートローダー・純正ファームウェア A/B・校正データ |
+| **純正ファームウェア 設定・ログ**（`p43`） | 512 MiB *（調整可）* | 512 MiB *（調整可）* | 純正ファームウェアの設定や診断ログ |
+| **OpenWrt カーネル**（`p44`） | 推奨 64 MiB *（調整可）* | 推奨 64 MiB *（調整可）* | カーネルと DTB をまとめた FIT |
+| **OpenWrt システム**（`p45`） | 512 MiB | 約 2.4 GiB | OpenWrt 本体・パッケージ・設定 |
+| **OpenWrt ユーザー領域**（`p46`） | 約 1.9 GiB（ext4） | なし | `sysupgrade` でも消えない独立保存領域 |
+
+「パーティション容量を調整（任意）」を開くと、選択した FIT イメージの実サイズ・最小容量・推奨容量（`max(64 MiB, FIT サイズの 1.5 倍)`、4 MiB 単位切り上げ）を確認・変更できます。  
+導入後の通常の `sysupgrade` ではパーティションサイズは変更されないため、更新時はカーネルとルートファイルシステムが既存領域に収まることを確認してください。
+
+---
+
+## 復旧・メンテナンス
+
+ホーム画面の **復旧・メンテナンス**（手順は **準備 → 接続** で共通）から、次の操作ができます：
+
+- **OpenWrt を再インストール**  
+  OpenWrt を初期化して入れ直します（純正ファームウェアと OpenWrt ユーザー領域 `p46` は残ります）。
+- **OpenWrt ユーザー領域をフォーマット**  
+  4 分割環境で `p46` の中身だけを消去・再フォーマットします。
+- **純正ファームウェアへ復元**  
+  OpenWrt を削除し、保存済みバックアップから純正ファームウェアへ戻します。
+- **起動スロット切替**  
+  次回起動するスロットを **Slot A / Slot B** で切り替えます。
+- **純正ファームウェアの自動更新**  
+  Slot A・B の純正ファームウェア自動更新をブロック／許可します。
+
+---
+
+## 起動の仕組みとこの方式の限界
+
+### 未署名の OpenWrt を起動する仕組み
+
+1. **署名済み Slot B を起動**  
+   純正ブートローダー（LK）が通常どおり署名済みの純正 Slot B カーネルを起動します。
+2. **FIT を読み込み `kexec` で切り替え**  
+   Slot B の書き込み可能領域にある起動フックと C 製ローダーが `p44`（`openwrt_kernel`）からカーネルと DTB を読み込み、形式と領域境界を確認したうえで `kexec` により OpenWrt を起動します。
+   OpenWrt は `p45`（`openwrt_rootfs`）をルートファイルシステムとしてマウントします。
+3. **起動失敗時の自動フォールバック**  
+   LK は Slot B の起動試行回数を記録しており、OpenWrt が正常に起動完了するとそのリトライ回数だけを `0` に戻します。
+   前回の起動が途中で失敗してリトライ回数が 1 を超えた場合、ローダーは `kexec` をスキップして純正 Slot B をそのまま起動します。
+
+ファイル配置、手動導入、ビルド手順については [BUILDING.md](BUILDING.md) を参照してください。
+
+### この方式の限界・トレードオフ
+
+- **起動時間がやや長い（約 60〜65 秒）**  
+  純正ファームウェアのカーネルを経由してから `kexec` で OpenWrt を起動する 2 段階起動のため。
+- **約 15.4 MiB の RAM を解放できない**  
+  電源投入直後のコールドブートではなく `kexec` 経由で引き継ぐため、ブートローダーや純正ファームウェアが初期化した DMA / MDMA 用の予約メモリ（2 GiB 中 約 15.4 MiB）は安全のため隔離・保持されます。
+- **ストレージの一部は純正ファームウェア用に残る**  
+  純正ブートローダー・Slot A/B の純正ファームウェア・純正ファームウェア設定・ログ領域を保護するため、OpenWrt に使えるのは `user_data` を縮小して確保した約 2.5 GiB です。
+- **純正ファームウェアの自動更新（OTA）対策が必要**  
+  純正ファームウェア（Slot B）が自動更新されるとローダーが上書きされる可能性があるため、導入時に自動更新をブロックする設定を推奨しています。
+- **直結 LAN 転送の前提**  
+  Web 画面はローカル専用（`127.0.0.1`）＋セッション認証で保護されます。
+  端末との直結 LAN 通信は認証付きですが暗号化はしないため、必ず他の機器を繋がない直結ケーブルを使用してください。
+
+---
+
+## コマンドラインでの使い方（上級者向け）
+
+ブラウザを自動で開かずに起動したり、ポート番号を固定したりする場合は次のように実行します：
+
+```sh
+python3 installer/air6-web-ui.py --no-browser --port 8766
+```
+
+CLI 版（`installer/air6-install.py`）は UART 操作や電源入れ直しを自動で行いません。  
+ご自身で純正ファームウェアの early shell と直結 LAN（任意の同一サブネット。下の `<HOST_IP>` をホスト側 IP に置き換えてください。例：`192.168.3.250`）を準備し、各コマンドが出力する `Bootstrap:` 行をルーター側のシェルへ貼り付けてください。
+
+### early shell の入り方（UART、115200 8N1）
+
+1. ルーターの電源を入れ、`app gem_boot` が表示されたら **`Ctrl+C`** を押して LK プロンプト（`] `）で止めます。
+2. early shell を起動します：
+   ```sh
+   kcmdline append init=/bin/sh
+   repeat 1 60000 help
+   ```
+3. `# ` プロンプトが出たら、`<HOST_IP>` と同じサブネットで `eth0` を有効にします（`192.168.3.0/24` の例）：
+   ```sh
+   swconfig dev switch0 port 1 set link 'autoneg on'
+   swconfig dev switch0 port 2 set link 'autoneg on'
+   ip link set eth0 up
+   ip addr add 192.168.3.1/24 dev eth0
+   ```
+
+### 初回インストール
+
+```sh
+# 1. 端末の状態を確認
+python3 installer/air6-install.py device-inspect \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 2. 純正ファームウェアの自動更新をブロック（バックアップ前に実行推奨）
+python3 installer/air6-install.py device-fota --mode disable \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 3. 純正ファームウェアをバックアップ（未作成のフォルダーを指定）
+python3 installer/air6-install.py device-backup ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 4. OpenWrt をインストール（標準 4 分割。EXPECTED_SHA256 を置き換え）
+python3 installer/air6-install.py device-install ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin --kit kit \
+    --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
+
+# 5. 次回起動先を Slot B に設定
+python3 installer/air6-install.py device-boot-slot --slot b \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+```
+
+*（3 分割にする場合は `--p43-sectors 1048576` を指定し `--p45-sectors` を省略します。容量は 512 バイトセクター単位・8 の倍数で指定します。）*
+
+### 保守コマンド
+
+```sh
+# OpenWrt をクリーン再インストール（純正ファームウェアと p46 は保持）
+python3 installer/air6-install.py device-reflash \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
+    --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
+
+# OpenWrt ユーザー領域（p46）だけをフォーマット
+python3 installer/air6-install.py device-format-data \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 次回起動スロットを切替（a または b）
+python3 installer/air6-install.py device-boot-slot --slot a \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# 純正ファームウェアの自動更新を確認・変更（status / disable / enable）
+python3 installer/air6-install.py device-fota --mode status \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+
+# バックアップから純正ファームウェアへ復元
+python3 installer/air6-install.py device-rollback ./air6-stock-backup \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+```
+
+純正ファームウェアへの復元では、保存済みの Slot B 書き込み領域・ユーザーデータ・パーティションテーブルを戻しつつ、現在の NV / 設定領域は保持されます。  
+OpenWrt のクリーン再インストールでは、導入済みの起動フックとローダーを保持したままカーネル FIT とルートファイルシステムのみを更新します。  
+オフラインのディスクイメージ操作を含む全オプションは `python3 installer/air6-install.py --help` を参照してください。
+
+---
+
+## 動作確認状況と制限事項
+
+- **実機で確認済み（macOS ホスト、Air ターミナル 6、Slot B `1.01.46` / Slot A `1.01.52`）**  
+  - 自動 UART 接続、4 分割・3 分割インストール、無人コールドブート、ソフトウェア再起動。
+  - 標準の OpenWrt `sysupgrade`（設定保持・設定リセットの両方、`p46` ユーザー領域の保持を確認）。
+  - クリーン再インストール、ユーザー領域フォーマット、Slot A/B 切替、純正ファームウェア自動更新のブロック／許可、バックアップからの純正ファームウェア完全復元。
+  - OpenWrt 起動未完了時の純正 Slot B への自動フォールバックと、次回電源入れ直し時の OpenWrt 復帰。
+- **実機未確認**  
+  - Windows および Linux ホスト環境（Linux は ARM64 VM 内でのみ検証済み）。
+  - 他の Air ターミナル 6 ハードウェアリビジョンや他の純正ファームウェアバージョン。

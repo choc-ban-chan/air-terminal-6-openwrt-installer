@@ -1,0 +1,12 @@
+--- a/kexec/arch/arm64/kexec-arm64.c
++++ b/kexec/arch/arm64/kexec-arm64.c
+@@ -576,7 +576,8 @@
+ 
+ 			return result;
+ 		}
+-	} else {
++	} else if (!arm64_opts.dtb || on_crash || !fdt64_to_cpu(*prop)) {
++		/* Preserve a nonzero seed supplied in an explicit normal-boot DTB. */
+ 		kaslr_seed = fdt64_to_cpu(*prop);
+ 
+ 		/* kaslr_seed must be wiped clean by primary

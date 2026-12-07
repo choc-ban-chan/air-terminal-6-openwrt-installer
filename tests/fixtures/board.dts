@@ -1,0 +1,5 @@
+/dts-v1/;
+/ {
+    compatible = "softbank,air-terminal-6";
+    model = "Synthetic validation fixture";
+};
