@@ -211,10 +211,14 @@ static int firmware(void)
 	const char *provider = "/firmware/usb-calibration", *host = "/soc/usb@11201000";
 	int usb = available(board, "/soc") && available(board, host);
 	int calibration = available(board, "/firmware") && available(board, provider);
-	if (usb || calibration) {
+	if (usb && !calibration &&
+	    (!available(board, "/soc/efuse@11d50b94") ||
+	     fdt_node_check_compatible(board, fdt_path_offset(board, "/soc/efuse@11d50b94"),
+				       "mediatek,efuse"))) return -1;
+	if (calibration) {
 		int node = fdt_path_offset(board, host);
 		const char *role = fdt_getprop(board, node, "dr_mode", &len);
-		if (!usb || !calibration || fdt_node_check_compatible(board, node, "mediatek,mt6990-mtu3") ||
+		if (!usb || fdt_node_check_compatible(board, node, "mediatek,mt6990-mtu3") ||
 		    fdt_node_check_compatible(board, fdt_path_offset(board, provider), "mediatek,mt6990-usb-calibration") ||
 		    !role || len != 5 || memcmp(role, "host", 5)) return -1;
 		unsigned char devinfo[4096];

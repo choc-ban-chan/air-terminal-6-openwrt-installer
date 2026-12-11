@@ -75,7 +75,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
 4. **Board DTB preparation (`prepare-air6-board`)**  
    Because OpenWrt starts via `kexec` instead of a cold boot, `prepare-air6-board` patches the extracted DTB with runtime state from the running stock kernel:
    - Memory map and KASLR random seed.
-   - USB DevInfo and PCIe revision properties.
+   - PCIe revision and, for older images with a firmware USB calibration provider, USB DevInfo. Images with the MT6990 USB eFuse cells read the trims in Linux. Upgrade the stock-side loader before installing such an image over a release that requires the firmware provider.
    - Reserved memory regions (~15.4 MiB out of 2 GiB) detected by `air6_mdma_footprint.ko` so DMA / MDMA buffers initialized by LK and stock firmware remain isolated and are never overwritten by OpenWrt.
 
 5. **Staging the kernel (`kexec_load`)**  
