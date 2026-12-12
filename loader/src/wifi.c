@@ -144,7 +144,7 @@ static int pulse_reset(const char *line)
 	    !absent(PCIE HOST1) || !absent(PCIE HOST0) ||
 	    !absent(PCI "0001:01:00.0") || !absent(PCI "0000:01:00.0")) return -1;
 	/* Always attempt to release reset, even if the low check or sleep fails. */
-	int failed = put(direction, "low") || !matches(value, "0\n") || sleep(1);
+	int failed = put(direction, "low") || !matches(value, "0\n") || usleep(200000);
 	if (put(value, "1") || !matches(value, "1\n") || failed) return -1;
 	if (put(PCIE "bind", HOST0) || put(PCIE "bind", HOST1) || !idle() ||
 	    put(PRIMARY "enable", "1")) return -1;

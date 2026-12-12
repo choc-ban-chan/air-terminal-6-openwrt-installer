@@ -94,7 +94,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    - Remounts stock filesystems read-only.
    - Arms the hardware watchdog via `air6_watchdog.ko` (31-second timeout) so a hang during handoff or early OpenWrt boot triggers a hardware reset.
    - Brings down Ethernet and unbinds USB.
-   - Checks the idle MT7996 before stock Wi-Fi starts. If the two PCIe hosts carry only the expected radio and the PAD value is `0x000ce400` with reset mode zero, [wifi.c](loader/src/wifi.c) reserves GPIO 5, arms external reset, detaches both hosts, pulses the line low for one second and rebinds both hosts. It requires `0x0004a400` after reset. An unavailable preflight skips the reset. An incomplete reset or a failure to restore the PCI access state stops the handoff and requests recovery.
+   - Checks the idle MT7996 before stock Wi-Fi starts. If the two PCIe hosts carry only the expected radio and the PAD value is `0x000ce400` with reset mode zero, [wifi.c](loader/src/wifi.c) reserves GPIO 5, arms external reset, detaches both hosts, pulses the line low for 200 ms and rebinds both hosts. It requires `0x0004a400` after reset. An unavailable preflight skips the reset. An incomplete reset or a failure to restore the PCI access state stops the handoff and requests recovery.
    - Inserts `air6_b01_retire.ko` to retire the remaining stock peripheral controllers.
    - Executes `kexec`.
 
