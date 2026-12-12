@@ -119,7 +119,7 @@ def text(node, key):
     return value[:-1].decode('ascii')
 
 
-def inspect_blob(blob):
+def inspect_blob(blob, *, board_check=None):
     if not 40 <= len(blob) <= MAX_FIT:
         raise ValueError('FIT exceeds supported RAM bounds')
     root, total = tree(blob)
@@ -169,17 +169,19 @@ def inspect_blob(blob):
             raise ValueError('FIT DTB is not for Air Terminal 6')
     except KeyError as error:
         raise ValueError('unresolved FIT default configuration or image reference') from error
+    if board_check is not None:
+        board_check(board)
     return capacities(total)
 
 
-def inspect_file(path):
+def inspect_file(path, *, board_check=None):
     path = Path(path)
     size = path.stat().st_size
     if not 40 <= size <= MAX_FIT:
         raise ValueError('FIT exceeds supported RAM bounds')
     with path.open('rb') as stream:
         blob = stream.read(MAX_FIT + 1)
-    return inspect_blob(blob)
+    return inspect_blob(blob, board_check=board_check)
 
 
 def kernel_sectors(info, selected=None):

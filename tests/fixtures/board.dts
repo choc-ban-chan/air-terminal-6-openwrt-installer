@@ -2,4 +2,28 @@
 / {
     compatible = "softbank,air-terminal-6";
     model = "Synthetic validation fixture";
+    #address-cells = <2>;
+    #size-cells = <2>;
+    chosen {};
+    soc {
+        chip: syscon {
+            compatible = "mediatek,mt6990-chipid", "syscon";
+        };
+        pcie-phy {
+            compatible = "mediatek,mt6990-pcie0-phy";
+            mediatek,chipid = <&chip>;
+        };
+        efuse {
+            compatible = "mediatek,mt6990-efuse", "mediatek,efuse";
+            intr: intr {};
+            term: term {};
+        };
+        xs-phy {
+            compatible = "mediatek,mt6990-xsphy";
+            usb-phy {
+                nvmem-cells = <&intr>, <&term>;
+                nvmem-cell-names = "intr", "term";
+            };
+        };
+    };
 };

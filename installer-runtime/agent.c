@@ -298,13 +298,26 @@ static dev_t mounted_backing(unsigned int a, unsigned int b)
 	close(fd);
 	return (dev_t)info.lo_rdevice;
 }
-static void guard(void)
+struct stock_identity {
+	char stock[128], kernel[128], slot;
+};
+static void version_text(const char *path, char *out, size_t capacity)
+{
+	text_file(path, out, capacity);
+	size_t n = strlen(out);
+	if (n && out[n - 1] == '\n') out[--n] = 0;
+	if (!n) fail("missing stock version");
+	/* Keep version fields safe to include verbatim in the info response. */
+	for (size_t i = 0; i < n; i++)
+		if (out[i] < ' ' || out[i] > '~' || out[i] == '"' || out[i] == '\\')
+			fail("unsupported stock version text");
+}
+static void guard(struct stock_identity *identity)
 {
 	char value[65536];
-	text_file("/etc/knos-config/INPUT_VERSION", value, sizeof(value));
-	if (!value[0]) fail("requires stock Air Terminal 6 firmware");
-	text_file("/proc/sys/kernel/osrelease", value, sizeof(value));
-	if (strncmp(value, "5.4.", 4)) fail("requires stock Linux 5.4");
+	version_text("/etc/knos-config/INPUT_VERSION", identity->stock, sizeof(identity->stock));
+	version_text("/proc/sys/kernel/osrelease", identity->kernel, sizeof(identity->kernel));
+	if (strncmp(identity->kernel, "5.4.", 4)) fail("requires stock Linux 5.4");
 	text_file("/proc/1/comm", value, sizeof(value));
 	if (strcmp(value, "sh\n") && strcmp(value, "ash\n")) fail("requires PID 1 early shell");
 	text_file("/proc/cmdline", value, sizeof(value));
@@ -336,6 +349,7 @@ static void guard(void)
 	}
 	if (slots != 1 || roots != 1 || slot_id != root_slot || !shell_init) fail("ambiguous stock boot arguments");
 	text_file("/proc/self/mountinfo", value, sizeof(value));
+	identity->slot = slot_id;
 	dev_t protected[6] = {0}; unsigned int parts[6] = {39, 43, 26, 44, 45, 46};
 	for (size_t i = 0; i < 6; i++) {
 		char sysfs[128], name[640]; struct stat st;
@@ -505,15 +519,88 @@ static bool existing_kit(void)
 	}
 	return false;
 }
-static void overlay(bool install, char answer[1024])
+#define BOOT_DIR "usr/libexec/air6-boot/"
+#define INIT_LINK "etc/rc.d/S00-air6-openwrt"
+#define INIT_TARGET "../init.d/air6-openwrt"
+
+static bool hook_matches(const char *root)
 {
+	char path[1024], target[sizeof(INIT_TARGET)];
+	snprintf(path, sizeof(path), "%s/" INIT_LINK, root);
+	ssize_t n = readlink(path, target, sizeof(target));
+	return n == (ssize_t)sizeof(INIT_TARGET) - 1 && !memcmp(target, INIT_TARGET, sizeof(INIT_TARGET) - 1);
+}
+static bool kit_digest(const char *root, const char *name, bool executable, char hash[65], mode_t *mode)
+{
+	char path[1024];
+	struct stat st;
+	if (snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path) ||
+	    lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1 ||
+	    st.st_size <= 0 || st.st_size > 2 * CHUNK || (st.st_mode & 07022) ||
+	    !(st.st_mode & S_IRUSR) || (executable && !(st.st_mode & S_IXUSR))) return false;
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return false;
+	*mode = st.st_mode & 0777;
+	extent_hash(fd, 0, (uint64_t)st.st_size, hash);
+	close(fd);
+	return true;
+}
+static bool same_file(const char *root, const char *name, bool executable)
+{
+	char expected[65], actual[65];
+	mode_t want, got;
+	if (!kit_digest("kit", name, executable, expected, &want)) return false;
+	if (!strcmp(root, "kit")) return true;
+	return kit_digest(root, name, executable, actual, &got) && want == got && !strcmp(expected, actual);
+}
+static bool same_loader(const char *root, bool active)
+{
+	const char *dirs[] = {"", "/etc", "/etc/rc.d", "/etc/init.d", "/usr", "/usr/libexec", "/usr/libexec/air6-boot"};
+	for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+		char path[1024]; struct stat st;
+		snprintf(path, sizeof(path), "%s%s", root, dirs[i]);
+		if (lstat(path, &st) || !S_ISDIR(st.st_mode)) return false;
+	}
+	if ((active && !hook_matches(root)) ||
+	    !same_file(root, "etc/init.d/air6-openwrt", true) ||
+	    !same_file(root, "usr/libexec/air6-autoboot", true) ||
+	    !same_file(root, BOOT_DIR "air6-stock-s00", true)) return false;
+	/* An incomplete tool or module set can also prevent the next boot. */
+	DIR *dir = opendir("kit/" BOOT_DIR);
+	if (!dir) return false;
+	bool ok = true;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (!entry) { ok = !errno; break; }
+		const char *base = entry->d_name;
+		if (!strcmp(base, ".") || !strcmp(base, "..") || !strcmp(base, "air6-stock-s00")) continue;
+		char name[512];
+		snprintf(name, sizeof(name), BOOT_DIR "%s", base);
+		bool executable = !strcmp(base, "kexec") || !strcmp(base, "partx") ||
+			!strcmp(base, "prepare-air6-board") || !strcmp(base, "air6-fit") ||
+			!strcmp(base, "air6-fdt-reserve");
+		if (!same_file(root, name, executable)) { ok = false; break; }
+	}
+	closedir(dir);
+	return ok;
+}
+enum overlay_op { OVERLAY_PROBE, OVERLAY_VERIFY, OVERLAY_INSTALL };
+static void overlay(enum overlay_op op, char answer[1024])
+{
+	bool install = op == OVERLAY_INSTALL;
 	if (install && !authorized) fail("overlay write is not authorized");
+	if (op != OVERLAY_PROBE && !hook_matches("kit")) fail("invalid staged loader hook");
+	char root[640];
+	snprintf(root, sizeof(root), "%s/upper", view);
 	int loop = overlay_loop(39, install); char name[64]; loop_name(loop, name);
 	uint64_t prefix = prefix_offset(loop), size; int disk = device(39, O_RDONLY, &size);
 	char before[65], after[65]; extent_hash(disk, 0, prefix, before);
 	if (mount(name, view, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload")) fail("overlay probe mount failed");
 	view_mounted = true;
 	bool exists = existing_kit();
+	if (op == OVERLAY_VERIFY && (!exists || !same_loader(root, true)))
+		fail("installed loader missing or differs from this kit; reflash cannot update the loader");
 	if (umount(view)) fail("overlay probe unmount failed");
 	view_mounted = false;
 	if (install && exists) fail("existing kit; run device-rollback first");
@@ -522,6 +609,7 @@ static void overlay(bool install, char answer[1024])
 		if (run(check) > 1) fail("overlay check failed");
 		if (mount(name, view, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC, "")) fail("overlay mount failed");
 		view_mounted = true;
+		if (existing_kit()) fail("existing loader after overlay repair; rollback required");
 		bool failed = false;
 		const char *parents[] = { "upper", "work", "upper/etc", "upper/etc/init.d", "upper/etc/rc.d", "upper/usr", "upper/usr/libexec" };
 		for (size_t i = 0; i < sizeof(parents) / sizeof(parents[0]); i++) {
@@ -531,15 +619,29 @@ static void overlay(bool install, char answer[1024])
 			}
 			if (!S_ISDIR(st.st_mode) || chmod(path, 0755)) { failed = true; break; }
 		}
-		char destination[1024]; snprintf(destination, sizeof(destination), "%s/upper", view);
-		char *copy[] = { "/bin/cp", "-a", "./kit/.", destination, NULL };
-		if (!failed && run(copy)) failed = true;
-		sync();
+		char tools[1024], init[1024], hook[1024];
+		snprintf(tools, sizeof(tools), "%s/usr/libexec", root);
+		snprintf(init, sizeof(init), "%s/etc/init.d", root);
+		snprintf(hook, sizeof(hook), "%s/" INIT_LINK, root);
+		char *copy_tools[] = { "/bin/cp", "-a", "./kit/usr/libexec/air6-boot",
+			"./kit/usr/libexec/air6-autoboot", tools, NULL };
+		char *copy_init[] = { "/bin/cp", "-a", "./kit/etc/init.d/air6-openwrt", init, NULL };
+		/* Publish the hook only after the files it launches are complete and durable. */
+		int fd = open(view, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (failed || fd < 0 || run(copy_tools) || run(copy_init) || syncfs(fd) ||
+		    !same_loader(root, false) || symlink(INIT_TARGET, hook) || syncfs(fd))
+			fail("overlay install failed; rollback required");
+		close(fd);
 		if (umount(view)) fail("overlay unmount failed");
 		view_mounted = false;
-		if (failed) fail("overlay install failed; rollback required");
 		check[1] = "-fn";
 		if (run(check)) fail("overlay read-only check failed");
+		if (mount(name, view, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload"))
+			fail("installed loader readback mount failed");
+		view_mounted = true;
+		if (!same_loader(root, true)) fail("installed loader readback failed; rollback required");
+		if (umount(view)) fail("installed loader readback unmount failed");
+		view_mounted = false;
 	}
 	extent_hash(disk, 0, prefix, after); close(disk); close(loop); overlay_fd = -1;
 	if (strcmp(before, after)) fail("SquashFS prefix changed");
@@ -910,9 +1012,12 @@ int main(int argc, char **argv)
 		const char *id = fields[0], *op = fields[1]; char answer[1024] = "ok";
 		if (!strcmp(op, "quit") && count == 2) { result(id, "ok", -1, 0, 2, "ok"); break; }
 		current_id = id;
-		guard();
+		struct stock_identity identity;
+		guard(&identity);
 		if (!strcmp(op, "info") && count == 2) {
-			snprintf(answer, sizeof(answer), "{\"version\":1,\"bytes\":%" PRIu64 ",\"sector\":512,\"stock\":\"1.01.46\",\"kernel\":\"5.4.238\",\"early_shell\":true}", total);
+			snprintf(answer, sizeof(answer), "{\"version\":1,\"bytes\":%" PRIu64 ",\"sector\":512,"
+				 "\"stock\":\"%s\",\"kernel\":\"%s\",\"slot\":\"%c\",\"early_shell\":true}",
+				 total, identity.stock, identity.kernel, identity.slot);
 		} else if (!strcmp(op, "part-info") && count == 3) {
 			uint64_t size; int fd = device((unsigned int)number(fields[2]), O_RDONLY, &size);
 			struct stat st; char path[256], start[64], count_text[64], event[1024];
@@ -952,7 +1057,7 @@ int main(int argc, char **argv)
 				if (mkdir("kit", 0700)) fail("kit already staged");
 				char *extract[] = { "/bin/tar", "-xf", "kit.tar", "-C", "kit", NULL };
 				if (run(extract)) fail("kit extraction failed");
-				if (chmod("kit", 0755)) fail("kit root permissions failed");
+				if (!same_loader("kit", true)) fail("invalid extracted loader kit");
 			}
 		} else if (!strcmp(op, "invalidate-kernel") && count == 2) {
             invalidate_kernel();
@@ -993,8 +1098,9 @@ int main(int argc, char **argv)
 			char partition[640]; partition_path(43, partition);
 			char *check[] = { "./e2fsck", "-fn", partition, NULL };
 			if (run(check)) fail("restored p43 check failed");
-		} else if (!strcmp(op, "overlay-probe") && count == 2) overlay(false, answer);
-		else if (!strcmp(op, "overlay-install") && count == 2) overlay(true, answer);
+		} else if (!strcmp(op, "overlay-probe") && count == 2) overlay(OVERLAY_PROBE, answer);
+		else if (!strcmp(op, "overlay-verify") && count == 2) overlay(OVERLAY_VERIFY, answer);
+		else if (!strcmp(op, "overlay-install") && count == 2) overlay(OVERLAY_INSTALL, answer);
 		else if (!strcmp(op, "verify-payload") && count == 2) verify_payload();
 		else fail("unknown command");
 		result(id, "ok", -1, 0, strlen(answer), answer);

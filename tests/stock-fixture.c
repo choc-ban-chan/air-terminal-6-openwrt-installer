@@ -275,14 +275,19 @@ int ioctl(int fd, int request, ...)
 				const void *fdt = load->segments[i].buf;
 				if (load->segments[i].bufsz < 40 || fdt_check_full(fdt, load->segments[i].bufsz)) continue;
 				int length, chosen = fdt_path_offset(fdt, "/chosen");
+				if (chosen < 0 || fdt_path_offset(fdt, "/chosen@0") != -FDT_ERR_NOTFOUND ||
+				    fdt_getprop(fdt, chosen, "atag,devinfo", &length) || length != -FDT_ERR_NOTFOUND ||
+				    fdt_getprop(fdt, chosen, "atag,chipid", &length) || length != -FDT_ERR_NOTFOUND)
+					abort();
 				const unsigned char *seed = fdt_getprop(fdt, chosen, "kaslr-seed", &length);
 				if (!seed || length != 8 || !memcmp(seed, (unsigned char[8]){0}, 8)) abort();
 				glob_t files;
 				if (glob("/tmp/air6-boot.*/handoff.dtb", 0, NULL, &files) || files.gl_pathc != 1) abort();
 				FILE *source = fopen(files.gl_pathv[0], "rb");
-				unsigned char staged[1024 * 1024];
+				static _Alignas(8) unsigned char staged[1024 * 1024 + 65536];
 				if (!source) abort();
 				size_t size = fread(staged, 1, sizeof(staged), source);
+				if (fgetc(source) != EOF || !feof(source) || ferror(source)) abort();
 				fclose(source); globfree(&files);
 				if (fdt_check_full(staged, size)) abort();
 				int staged_length;

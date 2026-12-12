@@ -162,8 +162,9 @@ def fingerprint(action, params):
 
 
 class App:
-    def __init__(self, runtime=ROOT / 'installer-runtime/bin', kit=ROOT / 'kit', advertise='', folders=None):
-        self.runtime, self.kit = Path(runtime), Path(kit)
+    def __init__(self, runtime=ROOT / 'installer-runtime/bin', kit=None, advertise='', folders=None):
+        self.runtime = Path(runtime)
+        self.kit = Path(kit) if kit is not None else None
         self.advertise = advertise
         self.token = secrets.token_hex(32)
         self.temporary = tempfile.TemporaryDirectory(prefix='air6-web-')
@@ -304,8 +305,7 @@ class App:
         return {'stopping': True}
 
     def preflight(self, action, params):
-        rows = dict((name.removeprefix('./'), value) for value, name in
-                    (line.split('  ', 1) for line in (self.runtime / 'SHA256SUMS').read_text().splitlines()))
+        rows = device.runtime_manifest(self.runtime)
         for name in ('air6-device-agent', 'e2fsck', 'resize2fs', 'mke2fs'):
             if digest(self.runtime / name) != rows[name]:
                 raise ApiError('The RAM tools failed their integrity check')
@@ -319,19 +319,13 @@ class App:
                 original.split(1048576 if sectors is None else sectors,
                                1048576 if sectors is None and root_sectors is None else root_sectors,
                                kernel_sectors(info, params.get('p44_sectors')))
-                device.validate_kit(self.kit)
         if action in ('setup', 'install', 'reflash'):
+            device.runtime_kit(self.runtime, None if action == 'reflash' else self.kit)
             path = self.image(params['image'])
             with tempfile.TemporaryDirectory(prefix='air6-web-check-') as work:
                 fit_info = device.extract_upgrade(path, params['sha256'], Path(work))
                 if action in ('setup', 'install'):
                     kernel_sectors(fit_info, params.get('p44_sectors'))
-        if action == 'reflash':
-            if digest(self.runtime / 'kit.tar') != rows['kit.tar']:
-                raise ApiError('The RAM kit failed its integrity check')
-            device.validate_kit(self.runtime / 'kit.tar')
-        if action == 'setup':
-            device.validate_kit(self.kit)
         if (action == 'backup') or (action == 'setup' and not params.get('skip_backup')):
             path = Path(params['backup']).expanduser().absolute()
             if os.path.lexists(path):
@@ -342,15 +336,16 @@ class App:
                 raise ApiError('Choose an existing parent folder for the new backup')
 
     def install_sequence(self, session, job, params, backup):
-        state = device.device_inspect(session, self.runtime, verify_hashes=False)
+        state = device.device_inspect(session, self.runtime, verify_hashes=False, for_install=True)
         if state['state'] != 'stock' or max(state['partitions']) != 43:
             raise ApiError('A stock device is required')
         _, original = device.device_layout(session)
         with tempfile.TemporaryDirectory(prefix='air6-setup-plan-') as temporary:
             work = Path(temporary)
             info = device.extract_upgrade(self.image(params['image']), params['sha256'], work)
-            device.plan_install_layout(original, info, work / 'root', params.get('p43_sectors'),
-                                       params.get('p45_sectors'), params.get('p44_sectors'))
+            planned = device.plan_install_layout(original, info, work / 'root', params.get('p43_sectors'),
+                                                 params.get('p45_sectors'), params.get('p44_sectors'))
+            device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
         with self.lock:
             self.snapshot = None
         if params['prevent_updates']:
@@ -644,7 +639,7 @@ def main():
     parser.add_argument('--advertise', default='', help='default PC IPv4 address advertised to the device')
     parser.add_argument('--no-browser', action='store_true')
     parser.add_argument('--runtime', type=Path, default=ROOT / 'installer-runtime/bin')
-    parser.add_argument('--kit', type=Path, default=ROOT / 'kit')
+    parser.add_argument('--kit', type=Path, help='optional kit to compare with the bundled kit.tar')
     args = parser.parse_args()
     if args.advertise:
         ipaddress.IPv4Address(args.advertise)

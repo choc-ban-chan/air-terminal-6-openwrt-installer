@@ -58,6 +58,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
 1. **Early init hook (`S00-air6-openwrt`)**  
    On normal stock Slot B startup, `procd` runs `/etc/rc.d/S00-air6-openwrt` before stock data-mount and networking services.
    It invokes `/usr/libexec/air6-autoboot`, which launches `air6-stock-s00`.
+   Shell exit statuses 126 and 127 indicate that the launcher could not start the backend. Stock startup continues. A failed handoff or a crash requests a reset even if `sync` fails.
 
 2. **Environment & safety validation (`air6-stock-s00`)**  
    Before touching any hardware or loading kernel modules, `air6-stock-s00` verifies:
@@ -79,7 +80,9 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
 
    This loader requires an image that reads USB trims from eFuse and the PCIe
    revision from the SoC chip ID registers. It supplies neither property.
-   Use the matching earlier loader for images that require firmware properties.
+   The installer checks the selected DTB for direct references on enabled PHYs.
+   These checks cannot establish the behavior of a custom kernel. Pair the
+   loader with the matching kernel and board DTB (reference `03b6e738ef`).
 
 5. **Staging the kernel (`kexec_load`)**  
    Stock Linux `5.4.238` was built without `CONFIG_KEXEC`.
@@ -99,7 +102,12 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
 ### Why ~15.4 MiB of RAM stays reserved (DMA / MDMA isolation)
 
 Because OpenWrt boots via `kexec` from a running stock kernel rather than a cold hardware reset, some DMA / MDMA buffers initialized by LK and stock firmware cannot currently be fully quiesced and reclaimed without risking memory corruption in OpenWrt.
-At handoff time, `air6_mdma_footprint.ko` inspects the live stock kernel's MDMA footprint and `prepare-air6-board` injects matching `/reserved-memory` regions into the OpenWrt DTB so OpenWrt never allocates those ~15.4 MiB (about 0.8% of the 2 GiB RAM).
+`prepare-air6-board` supplies the fixed memory map, including `/reserved-memory`.
+For live MDMA buffers, S00 reads `air6_mdma_footprint.ko` before `kexec_load`.
+`reserve_fdt()` adds those ranges to the FDT reservation table and records the
+same address/size pairs in `/chosen/openwrt,air6-mdma-reservations`.
+S00 reads the footprint again after loading the kernel and stops if it changed.
+The reserved size depends on the live ranges.
 
 > **Help wanted**: If you know how to cleanly stop or reset these stock DMA / MDMA engines before `kexec` so this memory can be safely reclaimed, pull requests and technical insights are very welcome.
 
@@ -157,6 +165,20 @@ The installer applies a deterministic 6-sector GPT update (backup table + header
 Because `p39` is mounted read-only at `/`, a full `BLKRRPART` rescan can return `EBUSY`; `agent.c` falls back to selective `BLKPG` ioctls to resize `p43` and add `p44`–`p46` without disturbing `p1`–`p42`.
 
 ### Device Operations (`installer/device.py`)
+
+The agent reports the active stock slot, firmware version and kernel release.
+Setup and reflash require Slot B 1.01.46 on Linux 5.4.238. Before modifying
+storage, the installer predicts the BCAB record after selecting B and the
+next LK increment. It refuses both an unsuccessful slot and unsupported
+padding. Setup checks the disk layout and shrink limit before changing the
+auto-update setting. Read-only inspection remains available on either slot.
+
+The GUI uses the bundled `installer-runtime/bin/kit.tar` directly. An explicit
+`--kit` must match it. Fresh installation verifies the copied files and modes
+before creating the startup link, then checks the complete kit again on a
+read-only mount. Reflash checks the installed files and link against the kit
+on a read-only view of the Slot B overlay before authorizing writes.
+Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 
 - **`device_inspect`**: Reads GPT, `misc` BCAB, `p39` overlay state, and `p43` usage (`resize2fs -f -P`).
 - **`device_backup`**: Streams `gpt-front.bin`, `gpt-back.bin`, `p39.bin`, and `p43.bin` with dual-side SHA-256 verification and records `p1`–`p42` hashes plus Slot A's `p26_fota` probe in `device-backup.json`.
@@ -238,6 +260,9 @@ sh installer-runtime/build.sh ./ram-runtime
 
 ```sh
 python3 tests/test-images.py -v
+python3 tests/test-phy-profile.py -v
+python3 tests/test-autoboot.py -v
+python3 tests/test-device-bootargs.py
 python3 tests/test-device.py -v
 python3 tests/test-web-ui.py -v
 python3 tests/test-web-serial.py -v

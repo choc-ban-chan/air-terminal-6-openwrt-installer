@@ -55,6 +55,10 @@ def windows(total=512 * 1024 * 1024, p43_start=133120, p43_size=786432):
     return Windows(total, mbr + headers[0] + entries, entries + headers[1])
 
 
+STOCK_B = dict(slot='b', stock='1.01.46', kernel='5.4.238')
+BCAB = bytes.fromhex('0000000042434142010200000e000100000f0001').ljust(512, b'\0')
+
+
 class DeviceTest(unittest.TestCase):
     def test_reflash_refuses_custom_layout_before_writes(self):
         original = windows(7667712 * 512, 1464384, 6203264)
@@ -108,11 +112,68 @@ class DeviceTest(unittest.TestCase):
             with self.subTest(slot=slot), self.assertRaisesRegex(ValueError, 'not successful'):
                 boot_control(bytes(sector), slot)
 
+    def test_loader_target_refusal_before_install_and_reflash(self):
+        original = windows(7667712 * 512, 1464384, 6203264)
+        installed = original.split(1048576, 1048576)
+        for key, value in (('stock', '1.01.52'), ('kernel', '5.4.239'), ('slot', 'a'),
+                           ('slot', None), (14, 0), (19, 0), (0, 1), (16, 1)):
+            sector = bytearray(BCAB)
+            info = dict(STOCK_B, bytes=original.total)
+            if isinstance(key, int):
+                sector[key] = value
+            else:
+                info[key] = value
+            for reflash in (False, True):
+                session = Mock()
+                session.call.return_value = (bytes(sector), None)
+                with self.subTest(key=key, value=value, reflash=reflash), \
+                        patch.object(device, 'device_layout', return_value=(info, installed if reflash else original)), \
+                        patch.object(device, 'extract_upgrade'), patch.object(device, 'runtime_kit'), \
+                        patch.object(device, 'plan_install_layout', return_value=installed), \
+                        patch.object(device, 'write_remote') as write:
+                    with self.assertRaisesRegex(ValueError, 'Slot B|not successful'):
+                        if reflash:
+                            device.device_reflash(session, 'package', 'a' * 64, 'runtime')
+                        else:
+                            device.device_install(session, None, 'package', 'a' * 64, 'kit', 'runtime')
+                    session.call.assert_called_once_with('read', 1, 2048, 512)
+                    write.assert_not_called()
+
+    def test_loader_target_predicts_selection_without_repairing_slots(self):
+        sector = bytearray(BCAB)
+        sector[12:14], sector[17:19] = (15, 2), (14, 3)
+        device.check_loader_target(STOCK_B, sector)
+        self.assertEqual((sector[13], sector[18]), (2, 3))
+        sector[14] = 0
+        with self.assertRaisesRegex(ValueError, 'BCAB'):
+            device.check_loader_target(STOCK_B, sector)
+
+    def test_reflash_requires_installed_kit_before_authorization(self):
+        original = windows(7667712 * 512, 1464384, 6203264)
+        installed = original.split(1048576, 1048576)
+        def extract(package, expected, work):
+            (work / 'kernel').write_bytes(b'synthetic')
+        for result in ({'installed': False}, ValueError('installed loader differs')):
+            session = Mock()
+            session.call.return_value = (BCAB, None)
+            with self.subTest(result=result), patch.object(device, 'extract_upgrade', side_effect=extract), \
+                    patch.object(device, 'device_layout', return_value=(STOCK_B, installed)), \
+                    patch.object(device, 'squashfs_clear_extent', return_value=(0, 4096)), \
+                    patch.object(device, 'runtime_kit', return_value='kit'), \
+                    patch.object(device, 'stage') as stage, patch.object(device, 'write_remote') as write, \
+                    patch.object(device, 'call_json', side_effect=[result]) as verify:
+                with self.assertRaisesRegex(ValueError, 'loader'):
+                    device.device_reflash(session, 'package', 'a' * 64, 'runtime')
+                verify.assert_called_once_with(session, 'overlay-verify')
+                stage.assert_called_once_with(session, 'kit', 'kit.tar')
+                session.call.assert_called_once_with('read', 1, 2048, 512)
+                write.assert_not_called()
+
     def test_install_and_reflash_write_only_fit_bytes(self):
         # Use a sparse regular file, never a device node or device transport.
         original = windows(7667712 * 512, 1464384, 6203264)
         installed = original.split(1048576, 1048576, 65536)
-        overlay = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64}
+        overlay = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64, 'installed': True}
         state = {'state': 'stock', 'partitions': original.parts, 'overlay': overlay,
                  'p43_usage': {'used_bytes': 0, 'estimated_minimum_bytes': 0}}
         for operation in ('install-backup', 'install-skip', 'reflash', 'reflash-verify-failed', 'reflash-gpt-failed'):
@@ -138,12 +199,12 @@ class DeviceTest(unittest.TestCase):
                         with disk.open('r+b') as stream:
                             stream.seek(offset); stream.write(data)
                 for name, value in {
-                    'validate_kit': None, 'extract_upgrade': None, 'stage_tools': None,
+                    'runtime_kit': work / 'kit.tar', 'extract_upgrade': None, 'stage_tools': None,
                     'check_public_parts': None, 'stage': None,
-                    'device_layout': ({'bytes': original.total}, installed if reflash else original),
+                    'device_layout': (dict(STOCK_B, bytes=original.total), installed if reflash else original),
                     'device_inspect': state, 'checked_device_backup': ({'device': json.loads(json.dumps(state)), 'files': {'p43.bin': {'sha256': 'a' * 64}}}, original),
                     'transaction_gpt': SimpleNamespace(refresh='synthetic'),
-                    'installation_archive': work / 'kit.tar', 'call_json': overlay,
+                    'call_json': overlay,
                     'disk_windows': installed,
                 }.items():
                     stack.enter_context(patch.object(device, name, return_value=value))
@@ -158,16 +219,18 @@ class DeviceTest(unittest.TestCase):
                     return {'slot': 'b', 'changed': True}
                 selected = stack.enter_context(patch.object(device, 'device_boot_slot', side_effect=select_b))
                 if reflash:
+                    session.call.return_value = (BCAB, None)
                     if operation == 'reflash-verify-failed':
                         def fail_verify(op, *args):
                             if op == 'verify-payload':
                                 raise ValueError('readback failed')
-                            return (b'a' * 64, None)
+                            return (BCAB, None)
                         session.call.side_effect = fail_verify
                     if operation == 'reflash-gpt-failed':
                         device.disk_windows.return_value = SimpleNamespace(front=b'changed', back=installed.back)
                     if operation == 'reflash':
                         result = device.device_reflash(session, 'package', 'a' * 64, work)
+                        device.call_json.assert_called_once_with(session, 'overlay-verify')
                         self.assertTrue(result['gpt_unchanged'])
                         self.assertEqual(result['boot_slot']['slot'], 'b')
                         selected.assert_called_once()
@@ -178,6 +241,7 @@ class DeviceTest(unittest.TestCase):
                 else:
                     backup = work if operation == 'install-backup' else None
                     device.device_install(session, backup, 'package', 'a' * 64, 'kit', work, p44_sectors=65536)
+                    device.device_inspect.assert_called_once_with(session, work, verify_hashes=False, for_install=True)
                     self.assertEqual((work / 'device-installed.json').exists(), backup is not None)
                     self.assertEqual(device.checked_device_backup.call_count, int(backup is not None))
                 payload = (Path(__file__).parent / 'fixtures/kernel.fit').read_bytes()
@@ -331,6 +395,15 @@ class DeviceTest(unittest.TestCase):
             package_path, checksum = package(b'BOARD=softbank_air-terminal-6\n')
             target = work / 'good'; target.mkdir()
             extract_upgrade(package_path, checksum, target)
+            for prop, other, message in ((b'chosen', b'unused', 'chosen'),
+                                         (b'mediatek,chipid', b'mediatek,absent', 'PCIe'),
+                                         (b'nvmem-cells', b'nvmem-other', 'USB')):
+                kernel.write_bytes(valid.replace(prop, other))
+                path, checksum = package(b'BOARD=softbank_air-terminal-6\n')
+                target = work / message
+                target.mkdir()
+                with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                    extract_upgrade(path, checksum, target)
             for name in ('control', 'truncated', 'magic', 'trailing', 'reference'):
                 control = b'BOARD=another-board\n' if name == 'control' else b'BOARD=softbank_air-terminal-6\n'
                 data = valid
@@ -367,6 +440,22 @@ class DeviceTest(unittest.TestCase):
             kit_archive(kit_files(kit), path)
             self.assertEqual(kit_files(kit), kit_files(path))
             self.assertEqual(validate_kit(kit), validate_kit(path))
+            manifest = path.parent / 'SHA256SUMS'
+            manifest.write_text(device.digest(path) + '  ./kit.tar\n')
+            self.assertEqual(device.runtime_kit(path.parent, kit), path)
+            other = kit_files(path)
+            other['usr/libexec/air6-autoboot'] = (b'other launcher', None, 0o755)
+            mismatch = path.parent / 'different.tar'
+            kit_archive(other, mismatch)
+            with self.assertRaisesRegex(ValueError, 'supplied'):
+                device.runtime_kit(path.parent, mismatch)
+            other['usr/libexec/air6-autoboot'] = (b'non-executable', None, 0o644)
+            kit_archive(other, mismatch)
+            with self.assertRaisesRegex(ValueError, 'permissions'):
+                validate_kit(mismatch)
+            manifest.write_text('0' * 64 + '  ./kit.tar\n')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                device.runtime_kit(path.parent, kit)
 
     def test_six_sectors_and_crc(self):
         original = windows()

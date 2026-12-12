@@ -83,16 +83,28 @@ def boot_control(sector, slot=None):
     return bytes(result)
 
 
+def check_loader_target(info, sector):
+    """Predict the S00 boot-control check after selection and the next LK boot."""
+    if info.get('slot') != 'b' or info.get('stock') != '1.01.46' or info.get('kernel') != '5.4.238':
+        raise ValueError('Installation requires the Slot B early shell on stock 1.01.46 with Linux 5.4.238')
+    next_boot = bytearray(boot_control(sector, 'b')[:20])
+    next_boot[18] += 1
+    if next_boot != b'\0\0\0\0BCAB\x01\x02\0\0\x0e\0\x01\0\0\x0f\x01\x01':
+        raise ValueError('The next Slot B boot would fail the loader BCAB check')
+
+
 def p43_usage(session, runtime=None):
     stage_tools(session, runtime or Path(__file__).resolve().parents[1] / 'installer-runtime/bin')
     return call_json(session, 'usage43')
 
 
-def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=True):
+def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=True, *, for_install=False):
     info, windows = device_layout(session)
     parts = windows.parts
     misc = boot_control(session.call('read', 1, 2048, 512)[0])
-    # Android BCAB slot descriptors: B priority 15, retry <= 1, successful 1.
+    if for_install:
+        check_loader_target(info, misc)
+    # Stock BCAB slot descriptors: B priority 15, retry <= 1, successful 1.
     if require_slot_b and (misc[17] != 15 or misc[18] > 1 or misc[19] != 1):
         raise ValueError('Slot B boot-control profile is not qualified')
     overlay = call_json(session, 'overlay-probe')
@@ -218,12 +230,17 @@ def validate_kit(kit):
                 'etc/init.d/air6-openwrt', 'etc/rc.d/S00-air6-openwrt'}
     if set(files) != expected or 'gpt.sha256' in entries or 'root.partuuid' in entries:
         raise ValueError('use a release kit without device-specific pins')
+    executables = {base + name for name in ('air6-fit', 'air6-stock-s00', 'air6-fdt-reserve',
+                                            'prepare-air6-board', 'kexec', 'partx')}
+    executables.update(('usr/libexec/air6-autoboot', 'etc/init.d/air6-openwrt'))
     for name, (data, link, mode) in files.items():
         if name == 'etc/rc.d/S00-air6-openwrt':
             if data is not None or link != '../init.d/air6-openwrt':
                 raise ValueError('unexpected service link')
         elif link is not None or data is None:
             raise ValueError('unexpected kit symlink')
+        elif not data or mode & 0o7022 or not mode & 0o400 or (name in executables and not mode & 0o100):
+            raise ValueError('invalid loader kit file or permissions: ' + name)
     for name, expected in entries.items():
         if hashlib.sha256(files[base + name][0]).hexdigest() != expected:
             raise ValueError('kit digest differs: ' + name)
@@ -254,12 +271,20 @@ def stage(session, path, name):
     session.call('stage', name, path.stat().st_size, digest(path), session.resource(path))
 
 
+def runtime_manifest(runtime):
+    manifest = {}
+    for line in (Path(runtime) / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
+        checksum, name = line.split('  ', 1)
+        name = name.removeprefix('./')
+        if name in manifest:
+            raise ValueError('duplicate RAM runtime manifest entry')
+        manifest[name] = checksum
+    return manifest
+
+
 def stage_tools(session, runtime):
     runtime = Path(runtime)
-    manifest = {}
-    for line in (runtime / 'SHA256SUMS').read_text(encoding='ascii').splitlines():
-        checksum, name = line.split('  ', 1)
-        manifest[name.removeprefix('./')] = checksum
+    manifest = runtime_manifest(runtime)
     staged = getattr(session, '_air6_staged_tools', set())
     for name in ('e2fsck', 'resize2fs', 'mke2fs'):
         if digest(runtime / name) != manifest[name]:
@@ -302,12 +327,19 @@ def transaction_gpt(session, source, target, work, reverse=False):
     return current
 
 
-def installation_archive(kit, work):
-    files = kit_files(kit)
-    return kit_archive(files, work / 'kit.tar')
+def runtime_kit(runtime, kit=None):
+    """Use the same packaged files for installation and reflash verification."""
+    archive = Path(runtime) / 'kit.tar'
+    if runtime_manifest(runtime).get('kit.tar') != digest(archive):
+        raise ValueError('RAM kit archive digest differs')
+    validate_kit(archive)
+    if kit is not None and kit_files(kit) != kit_files(archive):
+        raise ValueError('Use the loader kit supplied with this installer')
+    return archive
 
 
 def plan_install_layout(original, info, root_path, sectors=None, p45_sectors=None, p44_sectors=None):
+    installer_layout(original, installed=False)
     if sectors is None:
         sectors = 1048576
         if p45_sectors is None:
@@ -317,16 +349,20 @@ def plan_install_layout(original, info, root_path, sectors=None, p45_sectors=Non
     return installed
 
 
+def check_shrink_target(sectors, usage):
+    if sectors * SECTOR < max(usage['used_bytes'], usage['estimated_minimum_bytes']):
+        raise ValueError('p43 target is below current usage or estimated minimum')
+
+
 def device_install(session, directory, package, expected, kit, runtime, sectors=None, p45_sectors=None, p44_sectors=None):
     metadata, original = checked_device_backup(directory) if directory is not None else (None, device_layout(session)[1])
-    installer_layout(original, installed=False)
-    validate_kit(kit)
+    archive = runtime_kit(runtime, kit)
     with tempfile.TemporaryDirectory(prefix='air6-device-pc-') as tmp:
         work = Path(tmp)
         info = extract_upgrade(package, expected, work)
         installed = plan_install_layout(original, info, work / 'root', sectors, p45_sectors, p44_sectors)
         sectors = installed.parts[43]['size']
-        state = device_inspect(session, runtime, verify_hashes=False)
+        state = device_inspect(session, runtime, verify_hashes=False, for_install=True)
         if state['state'] != 'stock' or max(state['partitions']) != 43:
             raise ValueError('device differs from stock layout, or existing kit; run device-rollback first')
         if metadata is not None:
@@ -339,11 +375,8 @@ def device_install(session, directory, package, expected, kit, runtime, sectors=
             current = session.call('hash', 43, 0, original.parts[43]['size'] * SECTOR)[0].decode()
             if current != metadata['files']['p43.bin']['sha256']:
                 raise ValueError('user_data differs from the verified backup')
-        usage = state['p43_usage']
-        if sectors * SECTOR < max(usage['used_bytes'], usage['estimated_minimum_bytes']):
-            raise ValueError('p43 target is below current usage or estimated minimum')
+        check_shrink_target(sectors, state['p43_usage'])
         stage_tools(session, runtime)
-        archive = installation_archive(kit, work)
         stage(session, archive, 'kit.tar')
         stage(session, work / 'kernel', 'kernel.fit')
         session.call('authorize')
@@ -480,12 +513,14 @@ def device_reflash(session, package, expected, runtime):
         extract_upgrade(package, expected, work)
         info, windows = device_layout(session)
         parts = installed_layout(windows)
+        check_loader_target(info, session.call('read', 1, 2048, 512)[0])
         if (work / 'kernel').stat().st_size > parts[44]['size'] * SECTOR:
             raise ValueError(f"FIT requires {(work / 'kernel').stat().st_size} bytes; kernel region has {parts[44]['size'] * SECTOR}")
         offset, count = squashfs_clear_extent(work / 'root', parts[45]['size'] * SECTOR)
-        kit = Path(runtime) / 'kit.tar'
-        validate_kit(kit)
+        kit = runtime_kit(runtime)
         stage(session, kit, 'kit.tar')
+        if call_json(session, 'overlay-verify').get('installed') is not True:
+            raise ValueError('Reflash requires the matching loader already installed in Slot B')
         stage(session, work / 'kernel', 'kernel.fit')
         session.call('authorize')
         session.call('invalidate-kernel')

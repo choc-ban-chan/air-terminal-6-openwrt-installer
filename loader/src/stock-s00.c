@@ -174,7 +174,7 @@ static int stage(void)
 	snprintf(output_path, sizeof(output_path), "%s/prepared.dtb", ram);
 	if (RUN(TOOLS "/prepare-air6-board", input, output_path)) return -1;
 
-	ssize_t size = read_file(output_path, board, FDT_LIMIT);
+	ssize_t size = read_file(output_path, board, sizeof(board));
 	if (size < 0 || fdt_check_full(board, (size_t)size) || fdt_totalsize(board) != size ||
 	    fdt_node_check_compatible(board, 0, "softbank,air-terminal-6") ||
 	    fdt_path_offset(board, "/chosen") < 0 || fdt_path_offset(board, "/chosen@0") >= 0)
@@ -389,8 +389,14 @@ static int unbind_usb(void)
 		snprintf(dir, sizeof(dir), "/sys/bus/platform/drivers/%s", drivers[i]);
 		DIR *d = opendir(dir);
 		if (!d) { if (errno == ENOENT) continue; return -1; }
-		struct dirent *entry; int result = 0;
-		while ((entry = readdir(d))) {
+		int result = 0;
+		for (;;) {
+			errno = 0;
+			struct dirent *entry = readdir(d);
+			if (!entry) {
+				if (errno) result = -1;
+				break;
+			}
 			struct stat s;
 			snprintf(target, sizeof(target), "%s/%s", dir, entry->d_name);
 			if (lstat(target, &s)) { result = -1; break; }

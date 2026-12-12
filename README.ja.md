@@ -13,7 +13,7 @@
   純正ブートローダー・校正データ・読み取り専用の純正ファームウェア（Slot A/B）はそのまま残ります。
   起動フックとローダーは Slot B の書き込み可能領域にのみ配置され、バックアップから純正ファームウェアへ復元できます。
 - **導入後は標準の `sysupgrade` で更新できる**  
-  独自形式ではなく標準の OpenWrt `sysupgrade.bin` を使うため、導入後のアップデートは LuCI や SSH からそのまま行えます。
+  導入済みローダーに対応するイメージへは、LuCI や SSH から更新できます。
 - **ブラウザ画面で迷わず実行できる（GUI＋CLI）**  
   煩雑な UART 操作、パーティション構成、バックアップ、復旧を自動化しています。
 
@@ -22,7 +22,7 @@
 ## 準備するもの
 
 - **SoftBank Air ターミナル 6**  
-  純正ファームウェア Slot B `1.01.46` / Slot A `1.01.52` で動作確認済み。
+  初回導入と再インストールには純正 Slot B の `1.01.46`、Linux `5.4.238` が必要です。Slot A からも状態確認や復旧ができます。
 - **パソコン（macOS / Windows / Linux）**  
   Python 3.9 以降とブラウザ。Python の標準ライブラリのみで動作するため、追加パッケージや管理者権限は不要です。
 - **USB-TTL シリアル変換アダプター**（CP2104 等）  
@@ -32,7 +32,13 @@
 - **LAN ケーブル**  
   PC とルーターの **LAN1** を直結します（間にハブや他の機器を入れないでください）。
 - **OpenWrt イメージ**  
-  Air ターミナル 6 用の **`sysupgrade.bin`** と、配布元の **SHA-256** ハッシュ値（テストビルドは [choc-ban-chan/openwrt Releases](https://github.com/choc-ban-chan/openwrt/releases) で入手できます）。
+  Air ターミナル 6 用の **`sysupgrade.bin`** と配布元の **SHA-256** を用意してください。USB 校正値を eFuse から、PCIe リビジョンを SoC レジスタから直接取得する版が対象です。参照した OpenWrt のリビジョンは `03b6e738ef` です。純正ファームウェアのタグに依存する旧イメージは使えません。
+
+### すでに導入済みの場合
+
+**v1.0.0 のローダーのまま、直接取得方式のイメージに更新しないでください。** PC 側のインストーラーを更新しても、OpenWrt の `sysupgrade` を実行しても、Slot B のローダーは変わりません。LuCI や SSH からの更新では、インストーラーの互換性チェックも行われません。
+
+再インストールには、導入済みのローダー一式と同梱キットの一致が必要です。一致しない場合は現状を維持してください。ローダーを入れ替えるには、必要な OpenWrt のデータを退避し、その端末の検証済みバックアップから純正環境を復元した後、対応イメージで新規導入します。
 
 ---
 
@@ -184,7 +190,7 @@ python3 installer/air6-install.py device-backup ./air6-stock-backup \
 
 # 4. OpenWrt をインストール（標準 4 分割。EXPECTED_SHA256 を置き換え）
 python3 installer/air6-install.py device-install ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin --kit kit \
+    --listen <HOST_IP> --runtime installer-runtime/bin --kit installer-runtime/bin/kit.tar \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
 
 # 5. 次回起動先を Slot B に設定
@@ -220,17 +226,18 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
 ```
 
 純正ファームウェアへの復元では、保存済みの Slot B 書き込み領域・ユーザーデータ・パーティションテーブルを戻しつつ、現在の NV / 設定領域は保持されます。  
-OpenWrt のクリーン再インストールでは、導入済みの起動フックとローダーを保持したままカーネル FIT とルートファイルシステムのみを更新します。  
+クリーン再インストールではカーネルとルートファイルシステムの更新前にローダーを照合し、導入済みのローダーをそのまま残します。
 オフラインのディスクイメージ操作を含む全オプションは `python3 installer/air6-install.py --help` を参照してください。
 
 ---
 
 ## 動作確認状況と制限事項
 
-- **実機で確認済み（Air ターミナル 6、Slot B `1.01.46` / Slot A `1.01.52`）**  
+- **旧版での実機確認**（Air ターミナル 6、Slot B `1.01.46` / Slot A `1.01.52`）
   - **macOS ホスト**: 自動 UART 接続、4 分割・3 分割インストール、無人コールドブート、ソフトウェア再起動、標準 `sysupgrade`（設定保持・リセット両方、`p46` 保持）、クリーン再インストール、ユーザー領域フォーマット、Slot A/B 切替、純正ファームウェア自動更新ブロック／許可、バックアップからの純正ファームウェア完全復元、および起動未完了時の Slot B 自動フォールバック。
   - **Windows 11 ホスト**: `Start Installer (Windows).bat` 起動、Web GUI、COM ポート自動検出（Silicon Labs CP210x ドライバ使用）、自動 UART early shell 接続、直結 LAN 通信、および Slot A/B 切替。
-- **実機未確認**  
+- **実機未確認**
+  - 今回のローダーと直接取得方式のイメージを使った新規導入、自動起動、復旧の一連の動作。別途行った RAM 起動試験では異なる起動ツールを使っています。
   - Linux ホスト環境（ARM64 VM 内でのみ検証済み）。
   - Windows 11 での初回インストール／純正復元のフル通し実行。
   - 他の Air ターミナル 6 ハードウェアリビジョンや他の純正ファームウェアバージョン。

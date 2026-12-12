@@ -278,7 +278,8 @@ class WebTest(unittest.TestCase):
                 with self.subTest(skip=skip, prevent=prevent):
                     self.app.snapshot = {'inspection': {'state': 'stock'}}
                     self.app.backup_done = None
-                    state = {'state': 'stock', 'partitions': {43: {}}}
+                    state = {'state': 'stock', 'partitions': {43: {}},
+                             'p43_usage': {'used_bytes': 1024, 'estimated_minimum_bytes': 2048}}
                     params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,
                               'skip_backup': skip, 'prevent_updates': prevent}
                     if not skip:
@@ -290,7 +291,7 @@ class WebTest(unittest.TestCase):
                          patch.object(web_ui.device, 'device_inspect', return_value=state), \
                          patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \
                          patch.object(web_ui.device, 'extract_upgrade', return_value={'fit_bytes':1024,'minimum_bytes':4096,'recommended_bytes':67108864}), \
-                         patch.object(web_ui.device, 'plan_install_layout'), \
+                         patch.object(web_ui.device, 'plan_install_layout', return_value=SimpleNamespace(parts={43: {'size': 8}})), \
                          patch.object(web_ui.device, 'device_fota', side_effect=lambda *a: calls.fota()), \
                          patch.object(web_ui.device, 'device_backup', side_effect=lambda *a: calls.backup()), \
                          patch.object(web_ui.device, 'device_install', side_effect=lambda *a: calls.install(*a)), \
@@ -309,19 +310,38 @@ class WebTest(unittest.TestCase):
                     slot.assert_called_once()
                     self.assertEqual(slot.call_args.args[1], 'b')
 
+    def test_slot_refusal_precedes_fota_and_install(self):
+        sector = bytearray(512)
+        sector[:20] = bytes.fromhex('0000000042434142010200000e020000000f0001')
+        session = Mock()
+        session.call.return_value = (bytes(sector), None)
+        info = {'slot': 'b', 'stock': '1.01.46', 'kernel': '5.4.238'}
+        with patch.object(web_ui.device, 'device_layout', return_value=(info, SimpleNamespace(parts={}))), \
+             patch.object(web_ui.device, 'device_fota') as fota, \
+             patch.object(web_ui.device, 'device_install') as install:
+            with self.assertRaisesRegex(ValueError, 'BCAB'):
+                self.app.install_sequence(session, Mock(), {'prevent_updates': True}, self.work / 'backup')
+        session.call.assert_called_once_with('read', 1, 2048, 512)
+        fota.assert_not_called()
+        install.assert_not_called()
+
     def test_layout_refusal_precedes_all_setup_writes(self):
-        state = {'state': 'stock', 'partitions': {43: {}}}
+        state = {'state': 'stock', 'partitions': {43: {}},
+                 'p43_usage': {'used_bytes': 1024, 'estimated_minimum_bytes': 8192}}
         params = {'image': 'synthetic', 'sha256': 'a' * 64,
                   'prevent_updates': True, 'skip_backup': False, 'p44_sectors': 8}
         with patch.object(self.app, 'image', return_value=Path('synthetic')), \
              patch.object(web_ui.device, 'device_inspect', return_value=state), \
              patch.object(web_ui.device, 'device_layout', return_value=({}, Mock())), \
              patch.object(web_ui.device, 'extract_upgrade', return_value={}), \
-             patch.object(web_ui.device, 'plan_install_layout', side_effect=ValueError('FIT exceeds selected capacity')), \
+             patch.object(web_ui.device, 'plan_install_layout', side_effect=[
+                 ValueError('FIT exceeds selected capacity'), SimpleNamespace(parts={43: {'size': 8}})]), \
              patch.object(web_ui.device, 'device_fota') as fota, \
              patch.object(web_ui.device, 'device_backup') as backup, \
              patch.object(web_ui.device, 'device_install') as install:
             with self.assertRaisesRegex(ValueError, 'FIT exceeds'):
+                self.app.install_sequence(Mock(), Mock(), params, self.work / 'backup')
+            with self.assertRaisesRegex(ValueError, 'estimated minimum'):
                 self.app.install_sequence(Mock(), Mock(), params, self.work / 'backup')
         fota.assert_not_called()
         backup.assert_not_called()
@@ -341,7 +361,7 @@ class WebTest(unittest.TestCase):
                           dict(line.split('  ', 1)[::-1] for line in
                                (self.app.runtime / 'SHA256SUMS').read_text().splitlines())['./' + path.name]), \
              patch.object(web_ui.device, 'extract_upgrade') as extract, \
-             patch.object(web_ui.device, 'validate_kit') as kit:
+             patch.object(web_ui.device, 'runtime_kit') as kit:
             self.app.preflight('setup', params)
             extract.assert_called_once(); kit.assert_called_once()
             with self.assertRaisesRegex(web_ui.ApiError, 'already exists'):

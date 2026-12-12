@@ -12,7 +12,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
   Keeps the stock bootloaders, calibration data, and both read-only stock firmware slots.
   The boot hook and loader are installed only in Slot B's writable area, and you can restore stock firmware from your backup.
 - **Standard OpenWrt upgrades after install**  
-  Once installed, future updates use normal OpenWrt `sysupgrade` (via LuCI or SSH) — no USB cable needed.
+  Use LuCI or SSH to update to images compatible with the installed loader.
 - **Guided browser wizard (+ CLI)**  
   Automates UART setup, partitioning, backup, and recovery.
 
@@ -21,7 +21,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 ## Requirements
 
 - **SoftBank Air Terminal 6**  
-  Tested on stock firmware Slot B `1.01.46` / Slot A `1.01.52`.
+  Setup and reinstall require stock Slot B `1.01.46` with Linux `5.4.238`. Slot A remains available for inspection and recovery.
 - **Computer (macOS, Windows, or Linux)**  
   Python 3.9+ and a web browser. Uses Python's standard library only — no `pip install` and no admin/root privileges required.
 - **USB-TTL serial adapter** (e.g. CP2104)  
@@ -31,7 +31,13 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 - **Ethernet cable**  
   Connects your computer directly to **LAN1** (do not connect other devices on this link).
 - **OpenWrt image**  
-  An Air Terminal 6 **`sysupgrade.bin`** image and its **SHA-256** checksum (test builds are available in [choc-ban-chan/openwrt Releases](https://github.com/choc-ban-chan/openwrt/releases)).
+  Use an Air Terminal 6 **`sysupgrade.bin`** with its published **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers. The reference OpenWrt revision is `03b6e738ef`. Images that depend on firmware tags are unsupported.
+
+### Existing installations
+
+**Do not use a direct-reading image with the v1.0.0 loader.** Installing a new PC package or running OpenWrt `sysupgrade` leaves the loader in Slot B unchanged. LuCI and SSH upgrades skip the installer's compatibility checks.
+
+A clean reinstall requires the installed loader files to match the bundled kit. If they differ, stop and keep the current image. To replace the loader, first save any OpenWrt data you need, restore stock firmware from the verified backup for this device, then perform a fresh installation with a matching image.
 
 ---
 
@@ -185,7 +191,7 @@ python3 installer/air6-install.py device-backup ./air6-stock-backup \
 
 # 4. Install OpenWrt (4-partition default; replace EXPECTED_SHA256)
 python3 installer/air6-install.py device-install ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin --kit kit \
+    --listen <HOST_IP> --runtime installer-runtime/bin --kit installer-runtime/bin/kit.tar \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
 
 # 5. Select Slot B for next boot
@@ -221,17 +227,18 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
 ```
 
 Stock firmware restoration restores the saved Slot B writable area, user data, and partition table while retaining current NV/configuration regions.  
-A clean OpenWrt reinstall updates the kernel FIT and rootfs while keeping the installed boot hook and loader.  
+A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It leaves the loader in place.
 Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.
 
 ---
 
 ## Tested Status & Limitations
 
-- **Verified on real hardware (Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)**  
+- **Earlier installer tested on hardware** (Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)
   - **macOS host**: Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, software reboot, standard OpenWrt `sysupgrade` (keep/reset with `p46` preserved), clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, full stock firmware restoration from backup, and automatic fallback to stock Slot B on incomplete boot.
   - **Windows 11 host**: `Start Installer (Windows).bat` launcher, Web GUI, COM port auto-detection (with Silicon Labs CP210x driver), automatic UART early-shell connection, direct Ethernet transfer, and Slot A/B switching.
-- **Not yet verified on real hardware**  
+- **Not yet verified on real hardware**
+  - End-to-end installation, unattended boot and recovery with this direct-reading image and revised S00 loader. The separate RAM boot used a different launcher.
   - Linux host (tested in an ARM64 VM only).
   - Full first-time install/rollback flow on Windows 11.
   - Other Air Terminal 6 hardware revisions or other stock firmware versions.

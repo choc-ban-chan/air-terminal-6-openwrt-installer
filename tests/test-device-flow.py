@@ -26,15 +26,15 @@ original_run = flow.run
 base_synthetic_disk = flow.synthetic_disk
 
 
-def device_session(action, loop, work, args, backup=None, expected=0, extra=None, mounted=False, mount_case='ro'):
+def device_session(action, loop, work, args, backup=None, expected=0, extra=None, mounted=False, mount_case='ro', reason=None):
     root = work / 'early-root'
     root.mkdir(exist_ok=True)
     context = flow.installer.mounted(f'{loop}p39', root, 'squashfs', 'ro') if mount_case != 'none' else nullcontext()
     with context:
-        return _device_session(action, loop, work, args, backup, expected, extra, mounted, mount_case)
+        return _device_session(action, loop, work, args, backup, expected, extra, mounted, mount_case, reason)
 
 
-def _device_session(action, loop, work, args, backup, expected, extra, mounted, mount_case):
+def _device_session(action, loop, work, args, backup, expected, extra, mounted, mount_case, reason):
     fixture = work / 'device-identity'
     for name, value in {
         '/etc/knos-config/INPUT_VERSION': '1.01.46\n',
@@ -102,6 +102,9 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
                 if expected == 0 and agent.returncode:
                     errors.seek(0)
                     raise AssertionError(errors.read())
+            if reason:
+                errors.seek(0)
+                assert reason in errors.read(), f'{action} failed for a different reason'
             print(f'PASS real CLI/HTTP/C agent: {action} status={expected}', flush=True)
             return output
         finally:
@@ -189,11 +192,33 @@ def main(args):
         # Simulate LK consuming the maintenance boot before a reflash.
         with open(f'{loop}p1', 'r+b') as stream:
             stream.seek(2066); stream.write(b'\x01'); stream.flush(); os.fsync(stream.fileno())
+        # Change only the disposable fixture overlay, unmount it, then exercise
+        # the production reflash preflight against a real read-only view.
+        view = work / 'loader-check'
+        view.mkdir()
+        events = work / 'device-writes'
+        for name in ('usr/libexec/air6-boot/air6-stock-s00', 'usr/libexec/air6-boot/kexec_mod.ko',
+                     'usr/libexec/air6-autoboot', 'etc/rc.d/S00-air6-openwrt'):
+            target = view / 'upper' / name
+            with flow.installer.loop(f'{loop}p39', 4 * 1024 * 1024, 60 * 1024 * 1024) as tail:
+                with flow.installer.mounted(tail, view, 'ext4', 'rw'):
+                    target.rename(view / 'saved')
+                    if name.endswith('air6-stock-s00'):
+                        target.write_bytes(b'different loader')
+                        target.chmod(0o755)
+            events.write_text('')
+            device_session('device-reflash', loop, work, args, expected=1,
+                           extra=['--sysupgrade', args.sysupgrade, '--sha256', args.sha256],
+                           reason='installed loader missing or differs')
+            assert not events.read_text()
+            with flow.installer.loop(f'{loop}p39', 4 * 1024 * 1024, 60 * 1024 * 1024) as tail:
+                with flow.installer.mounted(tail, view, 'ext4', 'rw'):
+                    (view / 'saved').replace(target)
+        print('PASS reflash refused changed and incomplete installed loaders before writes', flush=True)
         misc_before = flow.read_at(f'{loop}p1', 0, parts[1]['size'] * 512)
         protected = {n: flow.installer.digest(f'{loop}p{n}') for n in parts if n <= 43 and n != 1}
         total = (work / 'trial.img').stat().st_size
         front, back = flow.read_at(loop, 0, 34 * 512), flow.read_at(loop, total - 33 * 512, 33 * 512)
-        events = work / 'device-writes'
         for number, filesystem, options in ((43, 'ext4', 'ro,noload'), (44, 'ext4', 'ro,noload'),
                                              (45, 'squashfs', 'ro')):
             view = work / f'mounted-{number}'

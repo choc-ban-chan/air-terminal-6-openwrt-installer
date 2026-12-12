@@ -351,7 +351,7 @@ def prepare_early_shell_lan(name, pc_ip, boot_timeout=90, cancel=None, on_stage=
                 raise ValueError('Open the prepared Stock B shell and try again')
             acquire_early_shell(port, timeout=boot_timeout, cancel=cancel, on_stage=on_stage)
             if not _probe_early_shell(port, timeout=5):
-                raise ValueError('Acquired shell did not match Stock B 1.01.46 early shell')
+                raise ValueError('Acquired shell did not match a stock early shell')
         elif on_stage:
             on_stage('booting')
         _configure_early_lan(port, pc_ip, cancel=cancel)
@@ -378,6 +378,6 @@ def send_to_prepared_shell(name, bootstrap, boot_timeout=0, cancel=None, pc_ip=N
             raise ValueError('Open the prepared Stock B shell and try again')
         acquire_early_shell(port, timeout=boot_timeout, cancel=cancel)
         if not _probe_early_shell(port, timeout=5):
-            raise ValueError('Acquired shell did not match Stock B 1.01.46 early shell')
+            raise ValueError('Acquired shell did not match a stock early shell')
         _configure_early_lan(port, pc_ip, cancel=cancel)
         send_echoed_line(port, bootstrap)

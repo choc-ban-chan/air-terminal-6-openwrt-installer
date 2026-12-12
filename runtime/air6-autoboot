@@ -7,8 +7,10 @@ status=0
 "$tools/air6-stock-s00" || status=$?
 case "$status" in
     0|1) exit "$status" ;;
+    # The shell could not start the backend. No hardware was handed off.
+    126|127) exit 1 ;;
 esac
 # The backend may have changed hardware ownership.
-sync
+sync || :
 reboot -f || :
 while :; do sleep 30; done
