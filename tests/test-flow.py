@@ -161,8 +161,6 @@ def fixtures(work, loop, kit):
         parent.mkdir(parents=True)
         (parent / 'unbind').touch()
         (parent / 'synthetic-device').symlink_to('/synthetic/device')
-    put(fixture, '/sys/firmware/devicetree/base/chosen/atag,devinfo', struct.pack('<I', 164) + bytes(656))
-    put(fixture, '/sys/firmware/devicetree/base/chosen/atag,chipid', bytes(16) + struct.pack('<I', 1))
     for name in ('watchdog-device', 'kexec-device', 'events'):
         (fixture / name).touch()
     return fixture

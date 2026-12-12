@@ -38,7 +38,7 @@ Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39)
 Read FIT from p44 (openwrt_kernel) ──▶ Extract Image + DTB into tmpfs
   │
   ▼
-prepare-air6-board (patch DTB: memory map, KASLR, USB/PCIe, ~15.4 MiB MDMA reserve)
+prepare-air6-board (patch DTB: memory map and KASLR seed)
   │
   ▼
 kexec_load (via kexec_mod.ko / kexec_mod_arm64.ko)
@@ -73,10 +73,13 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    Because stock Linux `5.4.238` does not expose `PARTUUID` in sysfs, it runs a static `partx` in read-only mode to read `openwrt_rootfs`'s live GPT `PARTUUID` and builds `root=PARTUUID=...`.
 
 4. **Board DTB preparation (`prepare-air6-board`)**  
-   Because OpenWrt starts via `kexec` instead of a cold boot, `prepare-air6-board` patches the extracted DTB with runtime state from the running stock kernel:
-   - Memory map and KASLR random seed.
-   - PCIe revision and, for older images with a firmware USB calibration provider, USB DevInfo. Images with the MT6990 USB eFuse cells read the trims in Linux. Upgrade the stock-side loader before installing such an image over a release that requires the firmware provider.
-   - Reserved memory regions (~15.4 MiB out of 2 GiB) detected by `air6_mdma_footprint.ko` so DMA / MDMA buffers initialized by LK and stock firmware remain isolated and are never overwritten by OpenWrt.
+   `prepare-air6-board` inserts the qualified memory map and a fresh KASLR seed.
+   The loader validates the prepared board and reserves the active DMA buffers
+   reported by `air6_mdma_footprint.ko` before loading the kernel.
+
+   This loader requires an image that reads USB trims from eFuse and the PCIe
+   revision from the SoC chip ID registers. It supplies neither property.
+   Use the matching earlier loader for images that require firmware properties.
 
 5. **Staging the kernel (`kexec_load`)**  
    Stock Linux `5.4.238` was built without `CONFIG_KEXEC`.

@@ -172,69 +172,13 @@ static int stage(void)
 	char input[256], output_path[256];
 	snprintf(input, sizeof(input), "%s/board.dtb", ram);
 	snprintf(output_path, sizeof(output_path), "%s/prepared.dtb", ram);
-	return RUN(TOOLS "/prepare-air6-board", input, output_path);
-}
+	if (RUN(TOOLS "/prepare-air6-board", input, output_path)) return -1;
 
-static int available(const void *fdt, const char *name)
-{
-	int node = fdt_path_offset(fdt, name), len;
-	if (node < 0) return 0;
-	const char *status = fdt_getprop(fdt, node, "status", &len);
-	return !status ? len == -FDT_ERR_NOTFOUND :
-		(len == 5 && !memcmp(status, "okay", 5)) || (len == 3 && !memcmp(status, "ok", 3));
-}
-
-static int stock_property(const char *name, void *value, size_t capacity)
-{
-	char from[256];
-	int found = 0, size = -1;
-	for (unsigned int i = 0; i < 2; i++) {
-		snprintf(from, sizeof(from), "/sys/firmware/devicetree/base/chosen%s/%s", i ? "@0" : "", name);
-		struct stat s;
-		if (lstat(from, &s)) { if (errno == ENOENT) continue; return -1; }
-		if (!S_ISREG(s.st_mode) || found++) return -1;
-		size = (int)read_file(from, value, capacity);
-	}
-	return size;
-}
-
-static int firmware(void)
-{
-	ssize_t size = read_file(path("prepared.dtb"), board, FDT_LIMIT);
+	ssize_t size = read_file(output_path, board, FDT_LIMIT);
 	if (size < 0 || fdt_check_full(board, (size_t)size) || fdt_totalsize(board) != size ||
 	    fdt_node_check_compatible(board, 0, "softbank,air-terminal-6") ||
-	    fdt_open_into(board, board, sizeof(board))) return -1;
-	int chosen = fdt_path_offset(board, "/chosen"), len;
-	if (chosen < 0 || fdt_path_offset(board, "/chosen@0") >= 0 ||
-	    fdt_getprop(board, chosen, "atag,devinfo", &len) || len != -FDT_ERR_NOTFOUND ||
-	    fdt_getprop(board, chosen, "atag,chipid", &len) || len != -FDT_ERR_NOTFOUND) return -1;
-	const char *provider = "/firmware/usb-calibration", *host = "/soc/usb@11201000";
-	int usb = available(board, "/soc") && available(board, host);
-	int calibration = available(board, "/firmware") && available(board, provider);
-	if (usb && !calibration &&
-	    (!available(board, "/soc/efuse@11d50b94") ||
-	     fdt_node_check_compatible(board, fdt_path_offset(board, "/soc/efuse@11d50b94"),
-				       "mediatek,efuse"))) return -1;
-	if (calibration) {
-		int node = fdt_path_offset(board, host);
-		const char *role = fdt_getprop(board, node, "dr_mode", &len);
-		if (!usb || fdt_node_check_compatible(board, node, "mediatek,mt6990-mtu3") ||
-		    fdt_node_check_compatible(board, fdt_path_offset(board, provider), "mediatek,mt6990-usb-calibration") ||
-		    !role || len != 5 || memcmp(role, "host", 5)) return -1;
-		unsigned char devinfo[4096];
-		int n = stock_property("atag,devinfo", devinfo, sizeof(devinfo));
-		if (n < 4) return -1;
-		uint32_t words = (uint32_t)devinfo[0] | (uint32_t)devinfo[1] << 8 |
-			(uint32_t)devinfo[2] << 16 | (uint32_t)devinfo[3] << 24;
-		if (words < 164 || words > (unsigned int)(n - 4) / 4 ||
-		    fdt_setprop(board, chosen, "atag,devinfo", devinfo, n)) return -1;
-	}
-	unsigned char raw[64], revision[20] = {0};
-	int n = stock_property("atag,chipid", raw, sizeof(raw));
-	if (n < 20 || n % 4 || raw[16] > 1 || raw[17] || raw[18] || raw[19]) return -1;
-	revision[16] = raw[16];
-	if (fdt_setprop(board, chosen, "atag,chipid", revision, sizeof(revision))) return -1;
-	fputs("AIR6_S00 stock_firmware_properties_prepared\n", stderr);
+	    fdt_path_offset(board, "/chosen") < 0 || fdt_path_offset(board, "/chosen@0") >= 0)
+		return -1;
 	return 0;
 }
 
@@ -519,7 +463,7 @@ int main(int argc, char **argv)
 	ram_mounted = 1;
 	struct statfs fs;
 	int active, failed = statfs(ram, &fs) || fs.f_type != 0x01021994 ||
-		(fs.f_flags & (MS_NOEXEC | MS_NODEV)) || stage() || firmware();
+		(fs.f_flags & (MS_NOEXEC | MS_NODEV)) || stage();
 	char flags[64], *end;
 	if (!failed) {
 		if (text("/sys/class/net/eth0/flags", flags, sizeof(flags))) failed = 1;
