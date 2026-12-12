@@ -435,7 +435,8 @@ static int transfer(int active)
 	int fd = watchdog_arm(active), ignored = 0;
 	char report[8192];
 	if (fd < 0) return -1;
-	int result = ethernet(0) || unbind_usb() || load_module("air6_b01_retire") ||
+	int result = ethernet(0) || unbind_usb() || air6_prepare_wifi() ||
+		load_module("air6_b01_retire") ||
 		write_file(RETIRE "retire", "1\n", 2, 0) || text(RETIRE "report", report, sizeof(report)) ||
 		!strstr(report, "smc_wdt_disable=0\nsmc_rstn_set=0\n") ||
 		!strstr(report, "\nRESULT=RETIRED_OK ") || unload_module("air6_b01_retire") ||

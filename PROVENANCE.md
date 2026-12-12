@@ -16,6 +16,12 @@ This package contains original project code and reviewed third-party open-source
   - Host and ARM64 VM test suite (`tests/`).
 - **Memory reference**: `prepare-air6-board.c` uses an in-tree memory definition reference (SHA-256 `6261813352452a982efbf42da8729e8c0d5e506de2cd4f9ae6268369729ffe8b`).
 
+The [Wi-Fi handoff](loader/src/wifi.c) implements a sequence measured on
+Air Terminal 6. The [stock board description](https://github.com/soralis0912/SBA6D-OSS/blob/c7508cb46a6f51c9873604d6a94c94d5c433a8b6/buildroot/openwrt/target/linux/gem6xxx/files-5.4/arch/arm64/boot/dts/mediatek/evb6990_cpe_mt7990_emmc.dts#L247-L250)
+and [PCIe driver](https://github.com/soralis0912/SBA6D-OSS/blob/c7508cb46a6f51c9873604d6a94c94d5c433a8b6/kernel/src-scrubbed/drivers/pci/controller/pcie-mediatek-gen3.c#L1150-L1244)
+document the hardware and host controls. A [published chip driver](https://github.com/hchyhchyxh/openwrt-air6/blob/7377abbb5106eeebefcfff6c38cdbff4e4b42af1/package/mtk/mt7990-wifi/src/wifi/wlan_hwifi/chips/mt7990/mt7990.c#L1117-L1148)
+identifies the external reset mode. No vendor driver code or binary is included.
+
 ---
 
 ## Third-Party Components

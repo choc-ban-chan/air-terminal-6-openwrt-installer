@@ -166,6 +166,94 @@ def fixtures(work, loop, kit):
     return fixture
 
 
+def wifi_fixture(root, pad, recovered):
+    driver = root / 'sys/bus/platform/drivers/mtk-pcie'
+    pci = root / 'sys/bus/pci/devices'
+    gpio = root / 'sys/class/gpio'
+    driver.mkdir(parents=True)
+    pci.mkdir(parents=True)
+    for name in ('bind', 'unbind'):
+        (driver / name).touch()
+    (root / 'sys/bus/platform/devices/10004000.pinctrl/gpio/gpiochip180').mkdir(parents=True)
+    for name, value in {'export': '', 'unexport': '', 'gpio185/direction': '', 'gpio185/value': '0\n'}.items():
+        put(gpio, name, value)
+    primary = []
+    for phase, word in [('before', pad), ('after', recovered)]:
+        for domain, host in enumerate(('11280000.pcie', '11288000.pcie')):
+            base = root / phase / host
+            bus = f'000{domain}'
+            ep = base / f'pci{bus}:00/{bus}:00:00.0/{bus}:01:00.0'
+            put(ep, 'vendor', '0x14c3\n')
+            put(ep, 'device', f'0x799{domain}\n')
+            put(ep, 'enable', '0\n')
+            if phase == 'before':
+                (driver / host).symlink_to(base)
+                (pci / f'{bus}:00:00.0').touch()
+                (pci / f'{bus}:01:00.0').symlink_to(ep)
+            if not domain:
+                primary.append(ep)
+                put(ep, 'subsystem_device', '0x6639\n')
+                put(ep, 'subsystem_vendor', '0x14c3\n')
+                with (ep / 'resource0').open('wb') as f:
+                    f.seek(0x1356f0)
+                    f.write(struct.pack('<I', word))
+                    f.seek(0x155024)
+                    f.write(struct.pack('<I', 0x12345678))
+    return primary[0], primary[1], gpio, pci
+
+
+def wifi_cases(work, loop, kit, target, env):
+    cold, warm = 0x0004a400, 0x000ce400
+    root = work / 'hardware'
+    for case in ('cold', 'unknown', 'bound', 'extra', 'busy', 'mode', 'warm', 'bad-low', 'lost', 'stuck'):
+        shutil.rmtree(root)
+        fixtures(work, loop, kit)
+        pad = {'cold': cold, 'unknown': 0x00094800}.get(case, warm)
+        mode = 1 if case == 'mode' else 0
+        before, after, gpio, pci = wifi_fixture(root, pad, warm if case == 'stuck' else cold)
+        if case == 'mode':
+            with (before / 'resource0').open('r+b') as f:
+                f.seek(0x13532c)
+                f.write(struct.pack('<I', mode))
+        elif case == 'bound':
+            (before / 'driver').symlink_to('/synthetic/driver')
+        elif case == 'extra':
+            (pci / '0001:01:00.1').touch()
+        elif case == 'busy':
+            (gpio / 'export').unlink()
+        elif case == 'bad-low':
+            (gpio / 'gpio185/value').write_text('?\n')
+        elif case == 'lost':
+            shutil.rmtree(root / 'after/11288000.pcie')
+        log = run(target / 'air6-stock-s00', expected=2, env=env, capture=True)
+        events = (root / 'events').read_text().splitlines()
+        assert 'real-kexec-load-succeeded' in events, log
+        run(target / 'kexec', '-c', '-u')
+        failure = case in ('bad-low', 'lost', 'stuck')
+        reset = case == 'warm' or failure
+        assert ('unattended-transfer-reached' in events) == (not failure), log
+        assert ('MT7996 reset failed' in log) == failure, log
+        assert ('MT7996 reset verified' in log) == (case == 'warm'), log
+        samples = [] if case == 'bound' else [pad]
+        if case in ('warm', 'stuck'):
+            samples.append(cold if case == 'warm' else warm)
+        assert re.findall(r'MT7996 PAD=(0x[0-9a-f]+)', log) == [f'0x{v:08x}' for v in samples], log
+        assert read_at(before / 'resource0', 0x13532c, 4) == struct.pack('<I', 0x90000000 if reset else mode)
+        for ep in (before, after):
+            assert read_at(ep / 'resource0', 0x155024, 4) == struct.pack('<I', 0x12345678)
+        assert ((after if reset else before) / 'enable').read_text() == '0\n'
+        assert (gpio / 'unexport').read_text() == ('185' if reset else '')
+        assert (gpio / 'gpio185/direction').read_text() == ('low' if reset else '')
+        assert (gpio / 'gpio185/value').read_text() == ('1\n' if reset else '0\n')
+        hosts = ['unbind-11288000.pcie', 'unbind-11280000.pcie'] if reset else []
+        if reset and case != 'bad-low':
+            hosts.extend(['bind-11280000.pcie', 'bind-11288000.pcie'])
+        assert [e for e in events if e.endswith('.pcie')] == hosts
+        print(f'PASS simulated Wi-Fi handoff ({case})', flush=True)
+    shutil.rmtree(root)
+    fixtures(work, loop, kit)
+
+
 def read_at(path, offset, size):
     with open(path, 'rb') as stream:
         stream.seek(offset)
@@ -393,6 +481,7 @@ def main(args):
                         assert 1.8 <= elapsed < 10, elapsed
                     (fixture / 'events').write_text('')
                 print('PASS malformed and timed-out procd RPCs unloaded the kernel and preserved the kernel partition', flush=True)
+                wifi_cases(work, loop, args.kit, target, env)
                 launcher = Path('/usr/libexec/air6-autoboot')
                 created_launcher = not launcher.exists()
                 if created_launcher:

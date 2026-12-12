@@ -93,11 +93,16 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    - Rechecks the storage layout and Slot B retry counter.
    - Remounts stock filesystems read-only.
    - Arms the hardware watchdog via `air6_watchdog.ko` (31-second timeout) so a hang during handoff or early OpenWrt boot triggers a hardware reset.
-   - Brings down Ethernet, unbinds USB, and inserts `air6_b01_retire.ko` to cleanly retire stock peripheral controllers.
+   - Brings down Ethernet and unbinds USB.
+   - Checks the idle MT7996 before stock Wi-Fi starts. If the two PCIe hosts carry only the expected radio and the PAD value is `0x000ce400` with reset mode zero, [wifi.c](loader/src/wifi.c) reserves GPIO 5, arms external reset, detaches both hosts, pulses the line low for one second and rebinds both hosts. It requires `0x0004a400` after reset. An unavailable preflight skips the reset. An incomplete reset or a failure to restore the PCI access state stops the handoff and requests recovery.
+   - Inserts `air6_b01_retire.ko` to retire the remaining stock peripheral controllers.
    - Executes `kexec`.
 
 7. **OpenWrt boot completion (`START=99` `bootcount`)**  
    Once OpenWrt finishes booting userspace, `/etc/init.d/bootcount` locates `misc` on `mmcblk0`, validates the BCAB header, and clears only Slot B's retry byte (`1 -> 0`) with `fsync` and readback verification.
+
+The Wi-Fi step applies only to this Slot B loader. Direct boot skips it.
+An OpenWrt sysupgrade or device reflash leaves an older loader in place.
 
 ### Why ~15.4 MiB of RAM stays reserved (DMA / MDMA isolation)
 
@@ -280,7 +285,7 @@ shasum -a 256 -c SOURCE.sha256
 
 ### ARM64 Linux VM integration tests
 
-Build the musl shared test fixtures (`tests/stock-fixture.c`, `tests/rng-fixture.c`, `tests/device-fixture.c` with `-Os -fPIC -shared -nostdlib` outside `kit/`), then run:
+Build the musl shared test fixtures (`tests/stock-fixture.c`, `tests/rng-fixture.c`, `tests/device-fixture.c` with `-Os -fPIC -shared -nostdlib` outside `kit/`). For the stock fixture include `-Iloader/libfdt` and link `loader/libfdt/fdt.c` and `loader/libfdt/fdt_ro.c`. The Wi-Fi cases in `test-flow.py` use synthetic PCI devices, BAR contents and GPIO files. They check the handoff decisions and leave radio timing and traffic for hardware tests.
 
 ```sh
 sudo unshare --mount --propagation private python3 tests/test-flow.py \

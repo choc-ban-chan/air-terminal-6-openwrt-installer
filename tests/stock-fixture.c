@@ -25,6 +25,7 @@
 
 static int disk_fd = -1, kexec_fd = -1, watchdog_fd = -1, reset_fd = -1, unbind_fd = -1;
 static char unbind_dir[512];
+static int pcie_fd = -1, binding;
 static const char *root(void) { const char *p = getenv("AIR6_FIXTURE_ROOT"); if (!p) abort(); return p; }
 static const char *mapped(const char *name, char buffer[1024])
 {
@@ -56,7 +57,8 @@ static const char *mapped(const char *name, char buffer[1024])
 		/* An absent mutable partition is also synthetic. */
         if (!strncmp(name, "/sys/class/block/mmcblk0p46/", 28)) return buffer;
         /* Module presence is entirely synthetic. */
-		if (!strncmp(name, "/sys/module/", 12) || !strncmp(name, "/sys/bus/platform/drivers/", 26)) return buffer;
+		if (!strncmp(name, "/sys/module/", 12) || !strncmp(name, "/sys/bus/platform/", 18) ||
+		    !strncmp(name, "/sys/bus/pci/", 13) || !strncmp(name, "/sys/class/gpio/", 16)) return buffer;
 	}
 	return name;
 }
@@ -92,7 +94,10 @@ int open(const char *name, int flags, ...)
 	if (!strcmp(name, "/dev/kexec")) kexec_fd = fd;
 	if (watchdog) watchdog_fd = fd;
 	if (strstr(name, "/parameters/reset_fd")) reset_fd = fd;
-	if (strstr(name, "/drivers/") && strstr(name, "/unbind")) {
+	if (strstr(name, "/drivers/mtk-pcie/") && (strstr(name, "/unbind") || strstr(name, "/bind"))) {
+		pcie_fd = fd;
+		binding = strstr(name, "/bind") != NULL;
+	} else if (strstr(name, "/drivers/") && strstr(name, "/unbind")) {
 		unbind_fd = fd;
 		if (strlen(target) >= sizeof(unbind_dir)) abort();
 		strcpy(unbind_dir, target);
@@ -165,6 +170,21 @@ ssize_t write(int fd, const void *data, size_t size)
 		note("watchdog-reset-route");
 		put("/sys/module/air6_watchdog/parameters/snapshot", "A6WD1 mode=00000005 length=0000f800 seconds=31 major=10 minor=0 control_attempted=1 handoff_ready=0\n");
 	}
+	if (fd == pcie_fd) {
+		char host[32], path[1024], endpoint[1024], after[1024], event[64];
+		if (size >= sizeof(host)) abort();
+		snprintf(host, sizeof(host), "%.*s", (int)size, (const char *)data);
+		if (strcmp(host, "11280000.pcie") && strcmp(host, "11288000.pcie")) abort();
+		snprintf(path, sizeof(path), "%s/sys/bus/platform/drivers/mtk-pcie/%s", root(), host);
+		snprintf(endpoint, sizeof(endpoint), "%s/sys/bus/pci/devices/000%d:01:00.0",
+			 root(), !strcmp(host, "11288000.pcie"));
+		if (binding) {
+			snprintf(after, sizeof(after), "%s/after/%s", root(), host);
+			if (symlink(after, path) || symlink(path, endpoint)) abort();
+		} else if (unlink(path) || unlink(endpoint)) abort();
+		snprintf(event, sizeof(event), "%s-%s", binding ? "bind" : "unbind", host);
+		note(event);
+	}
 	if (fd == unbind_fd) {
 		char target[1024];
 		if (size > 255) abort();
@@ -178,6 +198,7 @@ int close(int fd)
 {
 	int (*next)(int) = dlsym(RTLD_NEXT, "close");
 	if (fd == reset_fd) reset_fd = -1;
+	if (fd == pcie_fd) pcie_fd = -1;
 	if (fd == unbind_fd) unbind_fd = -1;
 	if (fd == disk_fd) disk_fd = -1;
 	if (fd == kexec_fd) kexec_fd = -1;

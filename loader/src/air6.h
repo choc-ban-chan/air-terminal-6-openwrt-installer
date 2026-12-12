@@ -29,4 +29,5 @@ int write_file(const char *path, const void *buffer, size_t size, int exclusive)
 int command(const char *const args[]);
 int output(const char *const args[], char *buffer, size_t capacity);
 int reserve_fdt(void *board, size_t capacity, const char *census);
+int air6_prepare_wifi(void);
 #endif
