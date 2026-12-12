@@ -82,7 +82,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    revision from the SoC chip ID registers. It supplies neither property.
    The installer checks the selected DTB for direct references on enabled PHYs.
    These checks cannot establish the behavior of a custom kernel. Pair the
-   loader with the matching kernel and board DTB (reference `03b6e738ef`).
+   loader with the matching kernel and board DTB (reference `54a4e7add1`).
 
 5. **Staging the kernel (`kexec_load`)**  
    Stock Linux `5.4.238` was built without `CONFIG_KEXEC`.
@@ -94,15 +94,52 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    - Remounts stock filesystems read-only.
    - Arms the hardware watchdog via `air6_watchdog.ko` (31-second timeout) so a hang during handoff or early OpenWrt boot triggers a hardware reset.
    - Brings down Ethernet and unbinds USB.
-   - Checks the idle MT7996 before stock Wi-Fi starts. If the two PCIe hosts carry only the expected radio and the PAD value is `0x000ce400` with reset mode zero, [wifi.c](loader/src/wifi.c) reserves GPIO 5, arms external reset, detaches both hosts, pulses the line low for 200 ms and rebinds both hosts. It requires `0x0004a400` after reset. An unavailable preflight skips the reset. An incomplete reset or a failure to restore the PCI access state stops the handoff and requests recovery.
-   - Inserts `air6_b01_retire.ko` to retire the remaining stock peripheral controllers.
-   - Executes `kexec`.
+   - Checks whether the MT7996 needs an external reset.
+   - Retires the remaining controllers and executes `kexec`.
+
+   See [Hardware handoff](#hardware-handoff) for the order and failure checks.
 
 7. **OpenWrt boot completion (`START=99` `bootcount`)**  
    Once OpenWrt finishes booting userspace, `/etc/init.d/bootcount` locates `misc` on `mmcblk0`, validates the BCAB header, and clears only Slot B's retry byte (`1 -> 0`) with `fsync` and readback verification.
 
-The Wi-Fi step applies only to this Slot B loader. Direct boot skips it.
-An OpenWrt sysupgrade or device reflash leaves an older loader in place.
+### Hardware handoff
+
+A warm restart can leave devices in the state set by the previous kernel.
+The Slot B [S00 loader](loader/src/stock-s00.c) runs before stock Wi-Fi starts.
+It stages the new kernel first so that the following steps take place as
+late as possible, in this order.
+
+| Step | Action and purpose |
+| --- | --- |
+| Watchdog | Take over from `procd` if active. Verify the 31-second timeout and feed the watchdog before transfer. If boot stalls, the watchdog resets the whole board. |
+| Ethernet and USB | Bring `eth0` down after LAN warm-up. Unbind the stock `xhci-mtk` and `mtu3` controllers and check that they detached before changing power domains. |
+| Wi-Fi | Check the idle radio and reset it only in the known warm state described below. |
+| Power domains | [air6_b01_retire](loader/modules/air6_b01_retire.c) applies the protection and power-down sequences for MEDSYS, NETSYS and SSUSB_TOP in order. The loader checks both secure monitor return codes and requires `RETIRED_OK` before proceeding. |
+
+#### Why the MT7996 sometimes needs a reset
+
+After stock Wi-Fi has run, bit 19 of `PAD_GPIO` (`0x700056f0`) can remain
+set. This makes mt76 select the 233 layout on the onboard 444 radio.
+[The loader](loader/src/wifi.c) restores the hardware state before mt76
+probes the device. It never writes the PAD value or forces a driver variant.
+
+1. Check the idle PCIe endpoints (`14c3:7990` and `14c3:7991`).
+   The cold value `0x0004a400` needs no pulse. Only `0x000ce400` with
+   reset mode zero, no other PCI devices and an available GPIO 5 qualifies.
+   A busy device, an unknown value or an unavailable preflight skips the pulse.
+2. Reserve GPIO 5 on the MT6990 pin controller. Write `0x90000000` to
+   `0x7000532c` to arm external reset. Restore the PCIe BAR window selector
+   and verify it before detaching host 1 and then host 0.
+3. Check that both endpoints have disappeared. Drive GPIO 5 low for
+   200 ms, then high. This pulses the reset line without switching off
+   the board supply.
+4. Bind host 0 and then host 1. Require both idle endpoints and a fresh
+   PAD reading of `0x0004a400`. Release the GPIO. A failed reset or
+   failure to restore PCI access stops the handoff and requests recovery.
+
+This sequence runs in the v1.0.2 Slot B loader. Direct boot bypasses it.
+Updating the PC installer or running OpenWrt sysupgrade leaves the installed
+loader unchanged. See [existing installations](README.md#existing-installations).
 
 ### Why ~15.4 MiB of RAM stays reserved (DMA / MDMA isolation)
 

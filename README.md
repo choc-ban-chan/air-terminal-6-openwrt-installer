@@ -31,11 +31,13 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 - **Ethernet cable**  
   Connects your computer directly to **LAN1** (do not connect other devices on this link).
 - **OpenWrt image**  
-  Use an Air Terminal 6 **`sysupgrade.bin`** with its published **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers. The reference OpenWrt revision is `03b6e738ef`. Images that depend on firmware tags are unsupported.
+  Use an Air Terminal 6 **`sysupgrade.bin`** with its published **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers. The reference OpenWrt revision is `54a4e7add1`. Images that depend on firmware tags are unsupported.
 
 ### Existing installations
 
 **Do not use a direct-reading image with the v1.0.0 loader.** Installing a new PC package or running OpenWrt `sysupgrade` leaves the loader in Slot B unchanged. LuCI and SSH upgrades skip the installer's compatibility checks.
+
+The [warm restart fix for Wi-Fi](BUILDING.md#hardware-handoff) requires the v1.0.2 loader. The v1.0.1 loader lacks this step.
 
 A clean reinstall requires the installed loader files to match the bundled kit. If they differ, stop and keep the current image. To replace the loader, first save any OpenWrt data you need, restore stock firmware from the verified backup for this device, then perform a fresh installation with a matching image.
 
