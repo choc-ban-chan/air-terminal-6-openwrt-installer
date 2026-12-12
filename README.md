@@ -234,11 +234,12 @@ Run `python3 installer/air6-install.py --help` for full options, including offli
 
 ## Tested Status & Limitations
 
+- **v1.0.1 on one Air Terminal 6** — An in-place loader update and a configuration-preserving sysupgrade to the matching OpenWrt build passed. The device booted unattended, fell back to stock Slot B after a deliberately unacknowledged boot and returned to OpenWrt after a power cycle.
 - **Earlier installer tested on hardware** (Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)
   - **macOS host**: Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, software reboot, standard OpenWrt `sysupgrade` (keep/reset with `p46` preserved), clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, full stock firmware restoration from backup, and automatic fallback to stock Slot B on incomplete boot.
   - **Windows 11 host**: `Start Installer (Windows).bat` launcher, Web GUI, COM port auto-detection (with Silicon Labs CP210x driver), automatic UART early-shell connection, direct Ethernet transfer, and Slot A/B switching.
 - **Not yet verified on real hardware**
-  - End-to-end installation, unattended boot and recovery with this direct-reading image and revised S00 loader. The separate RAM boot used a different launcher.
+  - Fresh installation and full stock restoration using the v1.0.1 installer. Both passed on a simulated disk in an ARM64 VM.
   - Linux host (tested in an ARM64 VM only).
   - Full first-time install/rollback flow on Windows 11.
   - Other Air Terminal 6 hardware revisions or other stock firmware versions.
