@@ -30,7 +30,7 @@ digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 xxd -i -n qualified_memory_dtb "$here/qualified-memory.dtb" |
     sed -e 's/^unsigned char/_Alignas(8) static const unsigned char/' \
         -e 's/^unsigned int/static const unsigned int/' > "$work/qualified-memory-reference.h"
-flags="-Os -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror"
+flags="-Os -ffunction-sections -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror"
 for file in io storage reserve stock-s00 wifi; do
     "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -c "$here/src/$file.c" -o "$work/$file.o"
@@ -38,7 +38,7 @@ done
 "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$work" -I"$here/src" -I"$here/fit" \
     -c "$here/src/prepare-air6-board.c" -o "$work/prepare-air6-board.o"
 for file in fit main; do
-    "$cc" $flags -isystem "$here/libfdt" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
+    "$cc" $flags -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -ffile-prefix-map="$here"=loader -c "$here/fit/$file.c" -o "$work/fit-$file.o"
 done
 # libfdt retains its upstream types and unused callback parameters.
@@ -53,11 +53,11 @@ link() {
     names="$*"
     set --
     for file in $names; do set -- "$@" "$work/$file.o"; done
-    "$cc" -static-libgcc -Wl,--build-id=none -o "$runtime/$name" "$@" "$work/libfdt.a" "$ZLIB_PREFIX/lib/libz.a"
+    "$cc" -static-libgcc -Wl,--build-id=none,--gc-sections -o "$runtime/$name" "$@" "$work/libfdt.a" "$ZLIB_PREFIX/lib/libz.a"
     "$strip" --strip-all "$runtime/$name"
 }
 link air6-stock-s00 stock-s00 storage io reserve fit-fit wifi
-link air6-fit fit-main fit-fit
+link air6-fit fit-main fit-fit io
 link prepare-air6-board prepare-air6-board io
 sh "$here/build-partx.sh" "$runtime/partx"
 

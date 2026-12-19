@@ -21,6 +21,7 @@
 
 static int fail(const char *why) { error(why); return -1; }
 
+/* Reject truncated sysfs values and embedded NULs before parsing numbers. */
 static int value(const char *path, char *out, size_t size)
 {
 	ssize_t n = read_file(path, out, size - 1);
@@ -155,7 +156,10 @@ int air6_open(const struct air6_partition *p)
 	char path[128];
 	snprintf(path, sizeof(path), "/dev/%s", p->name);
 	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-	if (fd >= 0 && air6_identity(fd, p)) { close(fd); fd = -1; }
+	if (fd >= 0 && air6_identity(fd, p)) {
+		close(fd);
+		return -1;
+	}
 	return fd;
 }
 

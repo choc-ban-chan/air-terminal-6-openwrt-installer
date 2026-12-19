@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-#include "fit.h"
+#include "air6.h"
 #include <errno.h>
-#include <fcntl.h>
 #include <libfdt.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -224,27 +223,19 @@ failed:
  air6_fit_free(fit);return -1;
 }
 
-static int output(const char *directory, const char *name, const void *data, size_t size)
+static int extract_file(const char *directory, const char *name, const void *data, size_t size)
 {
  char path[4096];
- int n=snprintf(path,sizeof(path),"%s/%s",directory,name);
- if(n<0 || (size_t)n>=sizeof(path)) return -1;
- int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
- if(fd<0) return -1;
- size_t done=0;
- while(done<size) {
-  ssize_t written=write(fd,(const char *)data+done,size-done);
-  if(written<0 && errno==EINTR) continue;
-  if(written<=0) {close(fd);unlink(path);return -1;}
-  done+=(size_t)written;
- }
- if(close(fd)) {unlink(path);return -1;}
- return 0;
+ int n = snprintf(path, sizeof(path), "%s/%s", directory, name);
+
+ if (n < 0 || (size_t)n >= sizeof(path))
+  return -1;
+ return write_file(path, data, size, 1);
 }
 
 int air6_fit_extract(const struct air6_fit *fit, const char *directory)
 {
- if(output(directory,"Image",fit->kernel,fit->kernel_size) ||
-    output(directory,"board.dtb",fit->dtb,fit->dtb_size)) return bad("cannot create extracted payload files");
+ if(extract_file(directory,"Image",fit->kernel,fit->kernel_size) ||
+    extract_file(directory,"board.dtb",fit->dtb,fit->dtb_size)) return bad("cannot create extracted payload files");
  return 0;
 }

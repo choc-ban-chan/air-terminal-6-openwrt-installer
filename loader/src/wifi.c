@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define RESET_LOW_US 200000
 #define PCIE "/sys/bus/platform/drivers/mtk-pcie/"
 #define HOST0 "11280000.pcie"
 #define HOST1 "11288000.pcie"
@@ -144,12 +145,14 @@ static int pulse_reset(const char *line)
 	    !absent(PCIE HOST1) || !absent(PCIE HOST0) ||
 	    !absent(PCI "0001:01:00.0") || !absent(PCI "0000:01:00.0")) return -1;
 	/* Always attempt to release reset, even if the low check or sleep fails. */
-	int failed = put(direction, "low") || !matches(value, "0\n") || usleep(200000);
+	int failed = put(direction, "low") || !matches(value, "0\n") || usleep(RESET_LOW_US);
 	if (put(value, "1") || !matches(value, "1\n") || failed) return -1;
 	if (put(PCIE "bind", HOST0) || put(PCIE "bind", HOST1) || !idle() ||
 	    put(PRIMARY "enable", "1")) return -1;
 	enum pad_state state = check_pad(NULL);
-	return put(PRIMARY "enable", "0") || state != COLD;
+	if (put(PRIMARY "enable", "0") || state != COLD)
+		return -1;
+	return 0;
 }
 
 int air6_prepare_wifi(void)
