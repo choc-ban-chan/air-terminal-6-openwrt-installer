@@ -56,7 +56,7 @@ class Client:
             stack.callback(os.close, slave)
             os.fchown(slave, int(os.environ['SUDO_UID']), -1)
             data={'action':action,'params':dict(params,uart=os.ttyname(slave))}
-            if action in ('setup','install','reflash','format-data','rollback','boot-slot') or (action=='fota' and params['mode']!='status'):
+            if action in ('setup','install','reflash','format-data','rollback','boot-slot') or (action=='fota' and params['mode']!='status') or (action=='loader-update' and not params.get('dry_run')):
                 data.update(self.request('confirm',data))
             job=self.request('jobs',data)['id']
             cmdline = (Path(env['AIR6_FIXTURE_ROOT']) / 'proc/cmdline').read_text()
@@ -155,6 +155,12 @@ def main(args):
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
                                                                p43_sectors=262144,p45_sectors=262144,wizard=True),env)
                     assert installed['data']['filesystem']=='ext4' and installed['data']['label']=='openwrt_data'
+                    loader=client.operation('loader-update',dict(common,dry_run=True),env)
+                    assert loader['current_sha256']==loader['target_sha256']
+                    noop=client.operation('loader-update',dict(common,backup=str(work/'loader-noop'),
+                        current_sha256=loader['current_sha256'],target_sha256=loader['target_sha256']),env)
+                    assert noop['status']=='no-op' and not (work/'loader-noop').exists()
+                    print('PASS Web loader preview and confirmed no-op',flush=True)
                     before=flow.installer.digest(f'{loop}p46')
                     with open(f'{loop}p1','r+b') as stream:
                         stream.seek(2066); stream.write(b'\x01'); stream.flush(); os.fsync(stream.fileno())

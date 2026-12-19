@@ -246,7 +246,7 @@ class DeviceTest(unittest.TestCase):
                 else:
                     backup = work if operation == 'install-backup' else None
                     device.device_install(session, prepared)
-                    device.device_inspect.assert_called_once_with(session, work, verify_hashes=False, for_install=True)
+                    device.device_inspect.assert_called_once_with(session, work, for_install=True)
                     self.assertEqual((work / 'device-installed.json').exists(), backup is not None)
                     self.assertEqual(device.checked_device_backup.call_count, int(backup is not None))
                 payload = (Path(__file__).parent / 'fixtures/kernel.fit').read_bytes()
@@ -315,7 +315,7 @@ class DeviceTest(unittest.TestCase):
                         return args[3].encode(), None
                     return b'', None
                 session = Mock(); session.call.side_effect = call
-                for name, value in {'checked_device_backup': (metadata, original), 'disk_windows': original,
+                for name, value in {'device_layout': ({'bytes': original.total}, original), 'disk_windows': original,
                                     'stage_tools': None, 'write_remote': None, 'write_json': None}.items():
                     stack.enter_context(patch.object(device, name, return_value=value))
                 stack.enter_context(patch.object(device, 'partition_hashes', side_effect=[before, after]))
@@ -479,6 +479,15 @@ class DeviceTest(unittest.TestCase):
             manifest.write_text('0' * 64 + '  ./kit.tar\n')
             with self.assertRaisesRegex(ValueError, 'digest'):
                 device.runtime_kit(path.parent, kit)
+
+    def test_unsafe_loader_members(self):
+        for name, link in (('../escape', None), ('/outside', None),
+                           ('usr/libexec/air6-autoboot', '/bin/sh'), ('extra', None)):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                files = kit_files(Path(__file__).resolve().parents[1] / 'installer-runtime/bin/kit.tar')
+                files[name] = (None, link, 0o777) if link else (b'extra', None, 0o644)
+                with self.assertRaises(ValueError):
+                    validate_kit(kit_archive(files, Path(tmp) / 'bad.tar'))
 
     def test_six_sectors_and_crc(self):
         original = windows()

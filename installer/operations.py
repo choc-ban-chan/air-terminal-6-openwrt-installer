@@ -18,7 +18,7 @@ WRITES = {
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
     'reflash': ['p44', 'p45 and settings', 'p1 BCAB'],
-    'rollback': ['p26 FOTA flag if changed', 'p39 overlay', 'GPT', 'p43', 'p44..46 contents'],
+    'rollback': ['p26 FOTA flag if changed', 'p39 overlay', 'GPT', 'p43', 'erase p44, p45 and all files on p46 if present'],
     'boot-slot': ['p1 BCAB'], 'format-data': ['p46'],
     'fota': ['p26 and p39 FOTA flags'],
 }
@@ -28,18 +28,29 @@ def plan(action, params):
     changes = list(WRITES[action])
     if action in ('setup', 'install') and (params.get('p45_sectors') is not None or params.get('p43_sectors') is None):
         changes.append('p46')
-    if params.get('prevent_updates'):
+    if action == 'setup' and params.get('prevent_updates'):
         changes.extend(WRITES['fota'])
     if action == 'loader-update' and params.get('dry_run'):
         changes = []
     if action == 'fota' and params['mode'] == 'status':
         changes = []
-    return {'action': action, 'changes': changes, 'confirmation_required': bool(changes),
+    target = {key: params[key] for key in ('slot', 'mode', 'current_sha256', 'target_sha256',
+              'sha256', 'p43_sectors', 'p44_sectors', 'p45_sectors') if key in params}
+    return {'action': action, 'target': target, 'changes': changes, 'confirmation_required': bool(changes),
             'preserves': ['boot0/1', 'calibration', 'stock SquashFS', 'all unlisted partitions']}
 
 
 def destructive(action, params):
     return plan(action, params)['confirmation_required']
+
+
+def public_result(value):
+    """Do not send identifiers, backup digests or calibration hashes to either UI."""
+    if not isinstance(value, dict):
+        return value
+    private = {'protected', 'uuid', 'prefix_sha256', 'sector_sha256', 'gpt_front_sha256',
+               'gpt_back_sha256', 'p39_sha256', 'p43_sha256'}
+    return {key: public_result(item) for key, item in value.items() if key not in private}
 
 
 def failure(error):
@@ -66,9 +77,11 @@ def normalized(action, params):
     values = dict(params)
     for key in ('listen', 'advertise'):
         value = values.get(key, '')
-        if not value and key == 'advertise':
+        if value == '' and key == 'advertise':
             values[key] = values.get('listen', '')
             continue
+        if not isinstance(value, str):
+            raise ValueError('Enter an IPv4 address')
         try:
             address = ipaddress.IPv4Address(value)
         except (ValueError, TypeError):
@@ -124,7 +137,12 @@ class Operation:
             if not self.backup.parent.is_dir():
                 raise ValueError('Choose an existing parent folder for the new backup')
         rows = device.runtime_manifest(runtime)
-        for name in ('air6-device-agent', 'e2fsck', 'resize2fs', 'mke2fs'):
+        tools = ['air6-device-agent']
+        if action in ('inspect', 'setup', 'install', 'rollback', 'format-data'):
+            tools.extend(('e2fsck', 'resize2fs', 'mke2fs'))
+        if action == 'loader-update' and not params.get('dry_run'):
+            tools.append('e2fsck')
+        for name in tools:
             if digest(self.runtime / name) != rows[name]:
                 raise ValueError('RAM runtime digest differs: ' + name)
         if action == 'loader-update':
@@ -142,19 +160,21 @@ class Operation:
                 device.plan_install_layout(self.saved[1], self.fit, work / 'root', *self.sizes)
 
     def setup(self, session, finished):
-        state = device.device_inspect(session, self.runtime, verify_hashes=False, for_install=True)
+        state = device.device_inspect(session, self.runtime, for_install=True)
         if state['state'] != 'stock' or max(state['partitions']) != 43:
             raise ValueError('A stock device is required')
         _, original = device.device_layout(session)
         planned = device.plan_install_layout(original, self.fit, self.work / 'root', *self.sizes)
         device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
-        saved = device.device_backup(session, self.backup, self.runtime)
-        if saved['kind'] != backup.STOCK:
+        saved = device.device_backup(session, self.backup)
+        if saved['kind'] != backup.STOCK or any(saved['device'][k] != state[k]
+                for k in ('gpt_front_sha256', 'gpt_back_sha256', 'slot', 'stock', 'kernel')):
             raise ValueError('Expected a stock backup')
         finished('backup')
         if self.params['prevent_updates']:
             device.device_fota(session, 'disable')
             finished('fota')
+            backup.recheck(self.backup, saved)
         self.saved = saved, original
         device.device_install(session, self)
         finished('install')
@@ -166,15 +186,18 @@ class Operation:
         action, p = self.action, self.params
         if destructive(action, p) and not confirmed:
             raise PermissionError('Confirm the operation before writing')
+        if action in ('install', 'rollback'):
+            backup.recheck(self.backup, self.saved[0])
         if action == 'loader-update':
             return loader_update.run(session, self)
         if action == 'inspect':
-            state = device.device_inspect(session, self.runtime, require_slot_b=False, verify_hashes=False)
+            state = device.device_inspect(session, self.runtime, require_slot_b=False)
+            state['layout_kind'] = {43: 'stock_43', 45: 'openwrt_45', 46: 'openwrt_46'}.get(max(state['partitions']), 'custom')
             return {'inspection': state, 'fota': device.device_fota(session)}
         if action == 'setup':
             return self.setup(session, finished)
         if action == 'backup':
-            result = device.device_backup(session, self.backup, self.runtime)
+            result = device.device_backup(session, self.backup)
             return {'version': result['version'], 'files': len(result['files']), 'kind': result['kind']}
         if action == 'install':
             return device.device_install(session, self)

@@ -58,7 +58,9 @@ def run(session, operation):
     directory.mkdir(mode=0o700)
     backup.save_bytes(directory / 'kit.tar', saved.read_bytes())
     backup.save_bytes(directory / 'SHA256SUMS', (before + '  kit.tar\n').encode('ascii'))
-    device.stage_tools(session, operation.runtime)
+    backup.sync_directory(directory)
+    tool = operation.runtime / 'e2fsck'
+    device.stage(session, tool, tool.name, device.runtime_manifest(operation.runtime)[tool.name])
     session.call('authorize')
     if session.call('loader-update')[0] != b'verified':
         raise ValueError('loader update not verified')

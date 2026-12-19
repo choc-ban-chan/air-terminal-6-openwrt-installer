@@ -34,6 +34,7 @@ def main():
     for action in ('device-loader-update', 'device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
                    'device-reflash', 'device-boot-slot', 'device-format-data', 'device-fota'):
         p = sub.add_parser(action)
+        p.add_argument('--plan', action='store_true', help='check PC inputs and show scope without connecting')
         p.add_argument('--yes', action='store_true', help='confirm the specified changes')
         p.add_argument('--json', action='store_true', help='write one JSON result to stdout')
         p.add_argument('--bootstrap-file', type=Path, help='private new file for the temporary command')

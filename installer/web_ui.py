@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 import device
 from device_transport import Session
 from images import MIB, digest, regular
-from operations import Operation, normalized, destructive, plan, failure, setup_steps
+from operations import Operation, normalized, destructive, plan, failure, setup_steps, public_result
 from web_platform import Folders, detect_ipv4, display_path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,6 +200,7 @@ class App:
             if action == 'setup':
                 job['steps'] = dict.fromkeys(setup_steps(params), False)
             job['plan'] = plan(action, params)
+            job['_confirmed'] = destructive(action, params) and bool(confirmation)
             self.active = job
             self.jobs[job['id']] = job
             while len(self.jobs) > 20:
@@ -244,8 +245,9 @@ class App:
 
     def run(self, job, params):
         session = None
-        temporary = tempfile.TemporaryDirectory(prefix='air6-job-')
+        temporary = None
         try:
+            temporary = tempfile.TemporaryDirectory(prefix='air6-job-')
             self.event(job, 'phase', phase='preflight')
             action = job['action']
             operation = Operation(action, params, self.runtime, Path(temporary.name), self.image, self.kit)
@@ -299,7 +301,7 @@ class App:
                 with self.lock:
                     if action in ('setup', 'install', 'reflash', 'format-data', 'rollback'):
                         self.snapshot = None
-                result = operation.execute(session, confirmed=job['plan']['confirmation_required'], finished=finished)
+                result = public_result(operation.execute(session, confirmed=job['_confirmed'], finished=finished))
                 with self.lock:
                     if action == 'inspect':
                         self.snapshot = result
@@ -327,7 +329,8 @@ class App:
                 job['bootstrap'] = ''
                 job['_session'] = None
                 self.active = None
-            temporary.cleanup()
+            if temporary:
+                temporary.cleanup()
 
     def close(self):
         with self.lock:
@@ -484,6 +487,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.reply(200, app.folders.list(data.get('root'), data.get('relative', '')))
             elif url.path == '/api/pick-folder':
                 self.reply(200, pick_native_folder(data.get('initial', ''), data.get('prompt', '')))
+            elif url.path == '/api/plan':
+                action = data.get('action')
+                params = normalized(action, data.get('params'))
+                self.reply(200, plan(action, params))
             elif url.path == '/api/confirm':
                 self.reply(200, app.confirmation(data.get('action'), data.get('params')))
             elif url.path == '/api/jobs':

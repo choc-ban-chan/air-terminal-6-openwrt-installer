@@ -605,30 +605,64 @@ static bool loader_dirs(const char *root)
 	return true;
 }
 
+/* Refuse links, nested directories and unexpected metadata before copying
+ * anything. The host also checks the complete canonical kit against a release. */
+static int runtime_count(const char *path)
+{
+	struct stat st;
+	if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid || st.st_gid ||
+	    (st.st_mode & 07777) != 0755) return -1;
+	DIR *dir = opendir(path);
+	if (!dir) return -1;
+	int count = 0;
+	off_t bytes = 0;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (!entry) { if (errno) count = -1; break; }
+		const char *name = entry->d_name;
+		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+		if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+		    st.st_uid || st.st_gid || st.st_nlink != 1 || st.st_size <= 0 ||
+		    st.st_size > 2 * CHUNK || (bytes += st.st_size) > 2 * CHUNK ||
+		    ((st.st_mode & 07777) != 0755 && (st.st_mode & 07777) != 0644) || ++count > 32) {
+			count = -1;
+			break;
+		}
+	}
+	closedir(dir);
+	return count;
+}
+
+static bool staged_runtime(const char *path)
+{
+	int count = runtime_count("kit/" BOOT_DIR);
+	if (count <= 0 || count != runtime_count(path)) return false;
+	DIR *dir = opendir("kit/" BOOT_DIR);
+	if (!dir) return false;
+	struct dirent *entry;
+	while ((entry = readdir(dir))) {
+		const char *name = entry->d_name;
+		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+		char want[65], got[65];
+		mode_t a, b;
+		if (!kit_digest("kit/" BOOT_DIR, name, false, want, &a) ||
+		    !kit_digest(path, name, false, got, &b) || a != b || strcmp(want, got)) break;
+		count--;
+	}
+	closedir(dir);
+	return count == 0;
+}
+
 static bool same_loader(const char *root, bool active)
 {
+	char runtime[1024];
+	snprintf(runtime, sizeof(runtime), "%s/" BOOT_DIR, root);
 	if (!loader_dirs(root) || (active && !hook_matches(root)) ||
 	    !same_file(root, "etc/init.d/air6-openwrt", true) ||
 	    !same_file(root, "usr/libexec/air6-autoboot", true) ||
 	    !same_file(root, BOOT_DIR "air6-stock-s00", true)) return false;
-	/* An incomplete tool or module set can also prevent the next boot. */
-	DIR *dir = opendir("kit/" BOOT_DIR);
-	if (!dir) return false;
-	bool ok = true;
-	for (;;) {
-		errno = 0;
-		struct dirent *entry = readdir(dir);
-		if (!entry) { ok = !errno; break; }
-		const char *base = entry->d_name;
-		if (!strcmp(base, ".") || !strcmp(base, "..") || !strcmp(base, "air6-stock-s00")) continue;
-		char name[512];
-		snprintf(name, sizeof(name), BOOT_DIR "%s", base);
-		bool executable = !strcmp(base, "kexec") || !strcmp(base, "partx") ||
-			!strcmp(base, "prepare-air6-board") || !strcmp(base, "air6-fit");
-		if (!same_file(root, name, executable)) { ok = false; break; }
-	}
-	closedir(dir);
-	return ok;
+	return !strcmp(root, "kit") ? runtime_count(runtime) > 0 : staged_runtime(runtime);
 }
 enum overlay_op { OVERLAY_PROBE, OVERLAY_VERIFY, OVERLAY_INSTALL };
 static void overlay(enum overlay_op op, char answer[1024])
@@ -942,35 +976,6 @@ static void tree_digest(const char *path, const char *exclude, char digest[65])
 #define ACTIVE "/upper/usr/libexec/air6-boot"
 #define TEMPORARY "/upper/usr/libexec/.air6-update"
 
-/* Refuse links, nested directories and unexpected metadata before copying
- * anything. The host also checks the complete canonical kit against a release. */
-static int runtime_count(const char *path)
-{
-	struct stat st;
-	if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid || st.st_gid ||
-	    (st.st_mode & 07777) != 0755) return -1;
-	DIR *dir = opendir(path);
-	if (!dir) return -1;
-	int count = 0;
-	off_t bytes = 0;
-	for (;;) {
-		errno = 0;
-		struct dirent *entry = readdir(dir);
-		if (!entry) { if (errno) count = -1; break; }
-		const char *name = entry->d_name;
-		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-		if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
-		    st.st_uid || st.st_gid || st.st_nlink != 1 || st.st_size <= 0 ||
-		    st.st_size > 2 * CHUNK || (bytes += st.st_size) > 2 * CHUNK ||
-		    ((st.st_mode & 07777) != 0755 && (st.st_mode & 07777) != 0644) || ++count > 32) {
-			count = -1;
-			break;
-		}
-	}
-	closedir(dir);
-	return count;
-}
-
 static void loader_snapshot(char hash[65])
 {
 	char root[640], active[700], link[700], temporary[700];
@@ -994,9 +999,10 @@ static void export_loader(const char *id)
 	int loop = overlay_loop(39, false);
 	mount_view(loop, false);
 	loader_snapshot(exported);
-	char root[640];
+	char root[640], tar[640];
 	snprintf(root, sizeof(root), "%s/upper", view);
-	char *pack[] = {"/bin/tar", "-cf", "current.tar", "-C", root, "etc/init.d/air6-openwrt",
+	snprintf(tar, sizeof(tar), "%s/current.tar", directory);
+	char *pack[] = {"/bin/tar", "-cf", tar, "-C", root, "etc/init.d/air6-openwrt",
 		INIT_LINK, "usr/libexec/air6-autoboot", BOOT_DIR, NULL};
 	if (run(pack)) fail("cannot export installed loader");
 	clean_view();
@@ -1010,24 +1016,21 @@ static void export_loader(const char *id)
 	close(fd);
 }
 
-static bool staged_runtime(const char *path)
+/* Both trees are flat. Never recursively remove a directory from the device. */
+static bool remove_runtime(const char *path)
 {
-	int count = runtime_count("kit/" BOOT_DIR);
-	if (count <= 0 || count != runtime_count(path)) return false;
-	DIR *dir = opendir("kit/" BOOT_DIR);
-	if (!dir) return false;
+	int fd = open(path, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return errno == ENOENT;
+	DIR *dir = fdopendir(fd);
+	if (!dir) { close(fd); return false; }
 	struct dirent *entry;
 	while ((entry = readdir(dir))) {
 		const char *name = entry->d_name;
 		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
-		char want[65], got[65];
-		mode_t a, b;
-		if (!kit_digest("kit/" BOOT_DIR, name, false, want, &a) ||
-		    !kit_digest(path, name, false, got, &b) || a != b || strcmp(want, got)) break;
-		count--;
+		if (unlinkat(fd, name, 0)) break;
 	}
 	closedir(dir);
-	return count == 0;
+	return !rmdir(path);
 }
 
 static void update_loader(char answer[1024])
@@ -1052,23 +1055,22 @@ static void update_loader(char answer[1024])
 	if (strcmp(actual, exported)) fail("loader changed since export");
 	int fd = open(view, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
 	char *copy[] = {"/bin/cp", "-a", "kit/usr/libexec/air6-boot", temp, NULL};
-	char *remove[] = {"/bin/rm", "-rf", temp, NULL};
 	if (fd < 0) fail("cannot open loader filesystem");
 	/* One ext4 exchange keeps the launcher pointed at a complete directory.
 	 * Never fall back to replacing live binaries one at a time. */
 	if (run(copy) || syncfs(fd) || !staged_runtime(temp) ||
 	    syscall(SYS_renameat2, AT_FDCWD, active, AT_FDCWD, temp, RENAME_EXCHANGE)) {
-		if (run(remove) || syncfs(fd)) fail("loader staging cleanup failed");
+		if (!remove_runtime(temp) || syncfs(fd)) fail("loader staging cleanup failed");
 		fail("loader staging or exchange failed; original retained");
 	}
 	if (syncfs(fd) || !same_loader(root, true)) fail("loader exchanged; check both directories");
 	tree_digest(temp, "", actual);
-	if (strcmp(actual, exported) || run(remove) || syncfs(fd)) fail("loader exchanged; check old files");
+	if (strcmp(actual, exported) || !remove_runtime(temp) || syncfs(fd)) fail("loader exchanged; check old files");
 	close(fd);
 	clean_view();
 	if (run(check)) fail("loader filesystem readback failed");
 	mount_view(loop, false);
-	if (!same_loader(root, true) || !staged_runtime(active)) fail("loader readback failed");
+	if (!same_loader(root, true)) fail("loader readback failed");
 	tree_digest(view, ACTIVE, actual);
 	if (strcmp(actual, others)) fail("unrelated overlay files changed");
 	clean_view();

@@ -59,9 +59,8 @@ def device_layout(session):
     if not set(range(1, 43)).issubset(parts):
         raise ValueError('stock GPT must contain every protected p1..p42 partition')
     check_public_parts(session, parts)
-    if 1 not in parts or 39 not in parts or 43 not in parts or \
-            parts[1]['name'] != 'misc' or parts[39]['name'] != 'rootfs_b' or parts[43]['name'] != 'user_data':
-        raise ValueError('expected stock partition names')
+    backup.inventory(parts)
+    installer_layout(windows, installed=max(parts) > 43)
     return info, windows
 
 
@@ -119,21 +118,20 @@ def device_state(session, require_slot_b, for_install):
                 gpt_back_sha256=hashlib.sha256(windows.back).hexdigest()), windows
 
 
-def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=False, *, for_install=False):
-    state, windows = device_state(session, require_slot_b, for_install)
-    if verify_hashes:
-        state['protected'] = partition_hashes(session, windows.parts)
+def device_inspect(session, runtime=None, require_slot_b=True, *, for_install=False):
+    state, _ = device_state(session, require_slot_b, for_install)
     state['p43_usage'] = p43_usage(session, runtime)
     return state
 
 
-def device_backup(session, directory, runtime=None):
+def device_backup(session, directory):
     directory = Path(directory)
     counter = session.call('write-count')[0]
     state, windows = device_state(session, False, False)
     installed = max(windows.parts) > 43
     installer_layout(windows, installed)
     sizes = backup.inventory(windows.parts)
+    state['partitions'] = {str(n): p for n, p in windows.parts.items()}
     state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
     state['protected'] = partition_hashes(session, {2: windows.parts[2]})
     kind = backup.SNAPSHOT if installed or state['overlay']['installed'] else backup.STOCK
@@ -193,7 +191,8 @@ def check_install_source(session, state, saved):
             continue
         if n not in ('26', '39'):
             raise ValueError('device differs from backup (p' + n + ')')
-        match_overlay(session, 'a' if n == '26' else 'b', saved['fota']['a' if n == '26' else 'b'])
+        slot = 'a' if n == '26' else 'b'
+        match_overlay(session, slot, saved['fota'][slot])
 
 
 def kit_files(kit):
@@ -394,7 +393,7 @@ def device_install(session, operation):
     runtime, directory, work = operation.runtime, operation.backup, operation.work
     installed = plan_install_layout(original, operation.fit, work / 'root', *operation.sizes)
     sectors = installed.parts[43]['size']
-    state = device_inspect(session, runtime, verify_hashes=False, for_install=True)
+    state = device_inspect(session, runtime, for_install=True)
     if state['state'] != 'stock' or max(state['partitions']) != 43:
         raise ValueError('device differs from stock layout, or existing kit; run device-rollback first')
     check_install_source(session, state, metadata['device'])
@@ -423,25 +422,26 @@ def device_install(session, operation):
                    sysupgrade_sha256=operation.params['sha256'], overlay=overlay,
                    gpt_front_sha256=hashlib.sha256(installed.front).hexdigest(),
                    gpt_back_sha256=hashlib.sha256(installed.back).hexdigest())
-    if directory is not None:
-        name = 'device-installed.json'
-        if (Path(directory) / name).exists():
-            name = 'device-installed-' + os.urandom(4).hex() + '.json'
-        write_json(Path(directory) / name, receipt)
+    name = 'device-installed.json'
+    if (directory / name).exists():
+        name = 'device-installed-' + os.urandom(4).hex() + '.json'
+    write_json(directory / name, receipt)
     return receipt
 
 
 def device_rollback(session, directory, runtime, saved, images):
     metadata, original = saved
     installer_layout(original, installed=False)
-    info = call_json(session, 'info')
+    info, current = device_layout(session)
     if info['bytes'] != metadata['device']['bytes']:
         raise ValueError('rollback disk geometry differs')
-    current = disk_windows(session, info['bytes'])
     changes = current.sectors_to(original)
     if changes and len(changes) != 6:
         raise ValueError('rollback requires an intact original or six-sector installed GPT')
     if changes:
+        if [lba for lba, _ in changes] != [current.total // SECTOR - 23, current.total // SECTOR - 22,
+                                          current.total // SECTOR - 1, 12, 13, 1]:
+            raise ValueError('rollback GPT differs outside the standard split')
         parts = installed_layout(current)
         last = parts[46] if 46 in parts else parts[45]
         stock_data = original.parts[43]
@@ -471,23 +471,21 @@ def device_rollback(session, directory, runtime, saved, images):
     if session.call('hash', 39, 0, prefix)[0].decode() != metadata['device']['fota']['b']['prefix_sha256']:
         raise ValueError('rollback stock prefix identity differs')
     stage_tools(session, runtime)
+    with open(images / 'p39.bin', 'rb') as original_file:
+        original_file.seek(prefix)
+        tail = images / 'overlay'
+        with open(tail, 'xb') as target:
+            shutil.copyfileobj(original_file, target, length=MIB)
+    expected = digest(tail)
     session.call('authorize')
     if restore_a:
         edit_fota(session, 'a', *restore_a, saved_a['enabled'], saved_a)
         hashes['26'] = session.call('hash', 26, 0, original.parts[26]['size'] * SECTOR)[0].decode()
-    with tempfile.TemporaryDirectory(prefix='air6-overlay-restore-') as tmp:
-        work = Path(tmp)
-        with open(images / 'p39.bin', 'rb') as original_file:
-            original_file.seek(prefix)
-            tail = work / 'overlay'
-            with open(tail, 'xb') as target:
-                shutil.copyfileobj(original_file, target, length=MIB)
-        expected = digest(tail)
-        result = session.call('restore39', prefix, tail.stat().st_size,
-                              metadata['device']['fota']['b']['prefix_sha256'], expected,
-                              session.resource(tail))[0].decode()
-        if result != expected:
-            raise ValueError('complete p39 restore digest differs')
+    result = session.call('restore39', prefix, tail.stat().st_size,
+                          metadata['device']['fota']['b']['prefix_sha256'], expected,
+                          session.resource(tail))[0].decode()
+    if result != expected:
+        raise ValueError('complete p39 restore digest differs')
     with tempfile.TemporaryDirectory(prefix='air6-gpt-rollback-') as tmp:
         refresh = 'not-needed'
         if current.front != original.front or current.back != original.back:

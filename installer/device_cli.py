@@ -9,7 +9,7 @@ from pathlib import Path
 
 import device
 from device_transport import Session
-from operations import Operation, failure, plan
+from operations import Operation, failure, plan, public_result
 
 
 def progress(value):
@@ -23,11 +23,13 @@ def run(args, work):
         saved, _ = device.checked_device_backup(args.backup)
         return {'verified': True, 'kind': saved['kind'], 'version': saved['version'], 'files': len(saved['files'])}
     params = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()
-              if v is not None and k not in ('action', 'kit', 'runtime', 'json', 'yes', 'bootstrap_file')}
+              if v is not None and k not in ('action', 'kit', 'runtime', 'json', 'yes', 'bootstrap_file', 'plan')}
     if 'sysupgrade' in params:
         params['image'] = params.pop('sysupgrade')
     operation = Operation(action, params, args.runtime, work, kit=getattr(args, 'kit', None))
     details = plan(action, operation.params)
+    if args.plan:
+        return {'plan': details, 'device_checked': False}
     progress({'plan': details})
     if details['confirmation_required'] and not args.yes:
         if args.json or not sys.stdin.isatty():
@@ -53,7 +55,7 @@ def run_session(args):
     try:
         with tempfile.TemporaryDirectory(prefix='air6-job-') as tmp:
             result = run(args, Path(tmp))
-        print(json.dumps({'result': result}, sort_keys=True), flush=True)
+        print(json.dumps({'result': public_result(result)}, sort_keys=True), flush=True)
         return 0
     except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
         detail = failure(error)

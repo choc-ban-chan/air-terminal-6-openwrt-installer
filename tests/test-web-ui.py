@@ -220,7 +220,7 @@ class WebTest(unittest.TestCase):
             self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})[0],403)
 
     def test_progress_and_structured_api_dispatch(self):
-        state={'state':'stock','partitions':{43:{'size':786432}},'boot_control':{'preferred_slot':'b'}}
+        state={'state':'stock','layout_kind':'stock_43','partitions':{43:{'size':786432}},'boot_control':{'preferred_slot':'b'}}
         def inspect(session,runtime,require_slot_b,verify_hashes=True):
             self.assertFalse(require_slot_b)
             session.event({'stage':'read','bytes':1024,'total':2048})
@@ -268,43 +268,42 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})[0], 400)
 
     def test_setup_requires_backup_before_fota(self):
-        for skip in (False,):
-            for prevent in (False, True):
-                with self.subTest(skip=skip, prevent=prevent):
-                    self.app.snapshot = {'inspection': {'state': 'stock'}}
-                    self.app.backup_done = None
-                    state = {'state': 'stock', 'partitions': {43: {}},
-                             'p43_usage': {'used_bytes': 1024, 'estimated_minimum_bytes': 2048}}
-                    params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,
-                              'skip_backup': skip, 'prevent_updates': prevent}
-                    if not skip:
-                        params['backup'] = str(self.work / 'new-backup')
-                    calls = Mock()
-                    calls.backup.return_value = None
-                    calls.slot.return_value = {'slot': 'b'}
-                    with patch.object(web_ui, 'Session', FakeSession), \
-                         patch.object(web_ui.device, 'runtime_kit'), patch.object(web_ui.device, 'checked_device_backup'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
-                         patch.object(web_ui.device, 'device_inspect', return_value=state), \
-                         patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \
-                         patch.object(web_ui.device, 'extract_upgrade', return_value={'fit_bytes':1024,'minimum_bytes':4096,'recommended_bytes':67108864}), \
-                         patch.object(web_ui.device, 'plan_install_layout', return_value=SimpleNamespace(parts={43: {'size': 8}})), \
-                         patch.object(web_ui.device, 'device_fota', side_effect=lambda *a: calls.fota()), \
-                         patch.object(web_ui.device, 'device_backup', side_effect=lambda *a: calls.backup() or {'kind': 'pre-install-stock'}), \
-                         patch.object(web_ui.device, 'device_install', side_effect=lambda *a: calls.install(*a)), \
-                         patch.object(web_ui.device, 'device_boot_slot', side_effect=lambda *a: calls.slot()) as slot:
-                        confirmation = self.post('/api/confirm', {'action': 'setup', 'params': params})[1]
-                        status, job = self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})
-                        self.assertEqual(status, 202)
-                        result = self.wait(job['id'])
-                    self.assertEqual(result['status'], 'complete')
-                    expected = ['backup'] + (['fota'] if prevent else []) + ['install', 'slot']
-                    self.assertEqual([call[0] for call in calls.mock_calls], expected)
-                    self.assertEqual(result['steps'], dict.fromkeys(expected, True))
-                    self.assertEqual([event['step'] for event in result['events'] if event['kind'] == 'finished_step'], expected)
-                    self.assertEqual(calls.install.call_args.args[1].backup, Path(params['backup']))
-                    self.assertEqual(self.app.backup_done, None if skip else params['backup'])
-                    slot.assert_called_once()
-                    self.assertEqual(slot.call_args.args[1], 'b')
+        for prevent in (False, True):
+            with self.subTest(prevent=prevent):
+                self.app.snapshot = {'inspection': {'state': 'stock'}}
+                self.app.backup_done = None
+                state = {'state': 'stock', 'partitions': {43: {}},
+                         'p43_usage': {'used_bytes': 1024, 'estimated_minimum_bytes': 2048}}
+                params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,
+                          'prevent_updates': prevent}
+                params['backup'] = str(self.work / 'new-backup')
+                calls = Mock()
+                state.update(gpt_front_sha256='a', gpt_back_sha256='b', slot='b', stock='1.01.46', kernel='5.4.238')
+                calls.backup.return_value = dict(kind='pre-install-stock', device=state)
+                calls.slot.return_value = {'slot': 'b'}
+                with patch.object(web_ui, 'Session', FakeSession), \
+                     patch.object(web_ui.device, 'runtime_kit'), patch('backup.recheck'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
+                     patch.object(web_ui.device, 'device_inspect', return_value=state), \
+                     patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \
+                     patch.object(web_ui.device, 'extract_upgrade', return_value={'fit_bytes':1024,'minimum_bytes':4096,'recommended_bytes':67108864}), \
+                     patch.object(web_ui.device, 'plan_install_layout', return_value=SimpleNamespace(parts={43: {'size': 8}})), \
+                     patch.object(web_ui.device, 'device_fota', side_effect=lambda *a: calls.fota()), \
+                     patch.object(web_ui.device, 'device_backup', side_effect=lambda *a: calls.backup()), \
+                     patch.object(web_ui.device, 'device_install', side_effect=lambda *a: calls.install(*a)), \
+                     patch.object(web_ui.device, 'device_boot_slot', side_effect=lambda *a: calls.slot()) as slot:
+                    confirmation = self.post('/api/confirm', {'action': 'setup', 'params': params})[1]
+                    status, job = self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})
+                    self.assertEqual(status, 202)
+                    result = self.wait(job['id'])
+                self.assertEqual(result['status'], 'complete')
+                expected = ['backup'] + (['fota'] if prevent else []) + ['install', 'slot']
+                self.assertEqual([call[0] for call in calls.mock_calls], expected)
+                self.assertEqual(result['steps'], dict.fromkeys(expected, True))
+                self.assertEqual([event['step'] for event in result['events'] if event['kind'] == 'finished_step'], expected)
+                self.assertEqual(calls.install.call_args.args[1].backup, Path(params['backup']))
+                self.assertEqual(self.app.backup_done, params['backup'])
+                slot.assert_called_once()
+                self.assertEqual(slot.call_args.args[1], 'b')
 
     def test_slot_refusal_precedes_fota_and_install(self):
         sector = bytearray(512)
@@ -348,6 +347,33 @@ class WebTest(unittest.TestCase):
         self.assertEqual(status,400)
         self.assertIn(b'archive',body)
         self.assertEqual(self.app.uploads,{})
+
+    def test_loader_preview_and_confirmation(self):
+        params = {'listen': '127.0.0.1', 'dry_run': True}
+        request = {'action': 'loader-update', 'params': params}
+        self.assertFalse(self.post('/api/plan', request)[1]['confirmation_required'])
+        params['dry_run'] = False
+        self.assertEqual(self.post('/api/jobs', request)[0], 400)
+        params.update(current_sha256='a'*64, target_sha256='b'*64, backup='saved-kit')
+        self.assertEqual(self.post('/api/jobs', request)[0], 403)
+        confirmation = self.post('/api/confirm', request)[1]
+        self.assertTrue(confirmation['plan']['confirmation_required'])
+        params['target_sha256'] = 'c'*64
+        self.assertEqual(self.post('/api/jobs', dict(request, **confirmation))[0], 403)
+        params['dry_run'] = 'false'
+        self.assertEqual(self.post('/api/jobs', request)[0], 400)
+
+    def test_cli_web_plan_and_refusal(self):
+        cli = [sys.executable, str(ROOT / 'installer/air6-install.py'), 'device-boot-slot',
+               '--listen', '127.0.0.1', '--slot', 'a', '--runtime', str(self.app.runtime), '--json']
+        run = subprocess.run(cli + ['--plan'], check=True, capture_output=True)
+        params = {'listen': '127.0.0.1', 'slot': 'a'}
+        plan = self.post('/api/plan', {'action': 'boot-slot', 'params': params})[1]
+        self.assertEqual(json.loads(run.stdout)['result']['plan'], plan)
+        refused = subprocess.run(cli, capture_output=True)
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn('error', json.loads(refused.stdout))
+        self.assertNotIn(b'Bootstrap', refused.stdout + refused.stderr)
 
     def test_setup_never_reuses_existing_folder(self):
         params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,

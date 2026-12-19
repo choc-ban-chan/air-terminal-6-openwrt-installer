@@ -88,12 +88,32 @@ def check_stored(directory, data):
             raise ValueError('backup integrity failure: ' + name)
 
 
+def manifest_bytes(data):
+    # JSON keys for GPT partition numbers are strings on disk and after reload.
+    return (json.dumps(data, sort_keys=True, indent=2) + '\n').encode()
+
+
+def recheck(directory, data):
+    """Recheck the compressed set after waiting for a device or editing FOTA."""
+    manifest = manifest_bytes(data)
+    for name, value in (('manifest.json', manifest), ('SHA256SUMS', checksums(data, manifest))):
+        path = directory / name
+        regular(path)
+        if path.stat().st_size != len(value) or path.read_bytes() != value:
+            raise ValueError('backup metadata changed')
+    check_stored(directory, data)
+
+
 def finish(directory, data):
     # Publish the checksum list last. No partial directory is a usable backup.
     check_stored(directory, data)
-    manifest = (json.dumps(data, sort_keys=True, indent=2) + '\n').encode()
+    manifest = manifest_bytes(data)
     save_bytes(directory / 'manifest.json', manifest)
     save_bytes(directory / 'SHA256SUMS', checksums(data, manifest))
+    sync_directory(directory)
+
+
+def sync_directory(directory):
     if os.name == 'posix':
         for path in (directory, directory.parent):
             fd = os.open(path, os.O_RDONLY)
@@ -137,11 +157,18 @@ def checked_device_backup(directory, restore_to=None):
         if path.stat().st_size > MIB:
             raise ValueError('oversized backup metadata')
     manifest = (directory / 'manifest.json').read_bytes()
-    data = json.loads(manifest)
+    try:
+        data = json.loads(manifest)
+        return verify_images(directory, data, manifest, restore_to)
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError) as error:
+        raise ValueError('invalid backup metadata') from error
+
+
+def verify_images(directory, data, manifest, restore_to):
     state, files = data['device'], data['files']
     parts = {int(n): part for n, part in state['partitions'].items()}
     sizes = inventory(parts)
-    if data['version'] != 1 or data['kind'] not in (STOCK, SNAPSHOT) or set(files) != {n + '.bin.gz' for n in sizes}:
+    if type(data['version']) is not int or data['version'] != 1 or data['kind'] not in (STOCK, SNAPSHOT) or set(files) != {n + '.bin.gz' for n in sizes}:
         raise ValueError('invalid standard backup manifest')
     if checksums(data, manifest) != (directory / 'SHA256SUMS').read_bytes():
         raise ValueError('backup metadata integrity failure')
@@ -154,8 +181,11 @@ def checked_device_backup(directory, restore_to=None):
         gpt.append(part.getvalue())
     windows = Windows(state['bytes'], *gpt)
     installer_layout(windows, installed=max(parts) > 43)
-    if windows.parts != parts or set(state['protected']) != {str(n) for n in range(1, 43)}:
+    if len(state['partitions']) != len(parts) or windows.parts != parts or set(state['protected']) != {str(n) for n in range(1, 43)}:
         raise ValueError('backup GPT or protection records differ')
+    if any(state['gpt_' + key + '_sha256'] != files['gpt-' + key + '.bin.gz']['raw_sha256']
+           for key in ('front', 'back')) or state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
+        raise ValueError('backup GPT or prefix metadata differs')
     stock = max(parts) == 43 and state['overlay']['installed'] is False
     if stock != (data['kind'] == STOCK) or not re.fullmatch('[0-9a-f]{64}', state['protected']['2']):
         raise ValueError('backup type or identity differs')
