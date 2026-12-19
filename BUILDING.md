@@ -38,7 +38,7 @@ Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39)
 Read FIT from p44 (openwrt_kernel) ──▶ Extract Image + DTB into tmpfs
   │
   ▼
-prepare-air6-board (patch DTB: memory map and KASLR seed)
+prepare-air6-board (patch DTB: memory map and boot seeds)
   │
   ▼
 kexec_load (via kexec_mod.ko / kexec_mod_arm64.ko)
@@ -74,7 +74,11 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    Because stock Linux `5.4.238` does not expose `PARTUUID` in sysfs, it runs a static `partx` in read-only mode to read `openwrt_rootfs`'s live GPT `PARTUUID` and builds `root=PARTUUID=...`.
 
 4. **Board DTB preparation (`prepare-air6-board`)**  
-   `prepare-air6-board` inserts the qualified memory map and a fresh KASLR seed.
+   `prepare-air6-board` inserts the qualified memory map and two fresh properties in `/chosen`.
+   Both the installer and preparer reject images with prefilled `kaslr-seed` or `rng-seed`.
+   The 8-byte KASLR read waits up to 12 seconds for the stock RNG. Once ready,
+   a separate nonblocking `getrandom` read supplies 32 bytes for the Linux RNG.
+   A failed, short or all-zero result stops handoff. The prepared DTB stays in tmpfs.
    The loader validates the prepared board and reserves the active DMA buffers
    reported by `air6_mdma_footprint.ko` before loading the kernel.
 

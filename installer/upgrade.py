@@ -21,7 +21,7 @@ def check_boot_profile(board):
         raise ValueError('Expected the Air6 /chosen and /soc nodes')
     if any(board['properties'].get(name) != b'\0\0\0\2' for name in ('#address-cells', '#size-cells')):
         raise ValueError('Expected two address and size cells for the Air6 memory map')
-    for name in ('kaslr-seed', 'openwrt,air6-mdma-reservations', 'atag,devinfo', 'atag,chipid'):
+    for name in ('kaslr-seed', 'rng-seed', 'openwrt,air6-mdma-reservations', 'atag,devinfo', 'atag,chipid'):
         if name in children['chosen']['properties']:
             raise ValueError('Unexpected prefilled Air6 /chosen property: ' + name)
 

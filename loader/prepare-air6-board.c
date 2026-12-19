@@ -126,6 +126,7 @@ static int prepare(size_t board_size)
 	const void *reference = qualified_memory_dtb;
 	const char *memory_nodes[] = {"/memory@80000000", "/reserved-memory"};
 	uint64_t seed;
+	unsigned char rng_seed[32];
 	int child, chosen, len;
 
 	if (fdt_check_full(board, board_size) || fdt_totalsize(board) != board_size ||
@@ -148,7 +149,11 @@ static int prepare(size_t board_size)
 	}
 	chosen = fdt_path_offset(result, "/chosen");
 	if (chosen < 0 || fdt_getprop(result, chosen, "kaslr-seed", &len) ||
+	    len != -FDT_ERR_NOTFOUND || fdt_getprop(result, chosen, "rng-seed", &len) ||
 	    len != -FDT_ERR_NOTFOUND || make_kaslr_seed(&seed) ||
+	    getrandom(rng_seed, sizeof(rng_seed), GRND_NONBLOCK) != sizeof(rng_seed) ||
+	    !memcmp(rng_seed, (unsigned char[32]){0}, sizeof(rng_seed)) ||
+	    fdt_setprop(result, chosen, "rng-seed", rng_seed, sizeof(rng_seed)) ||
 	    fdt_setprop_u64(result, chosen, "kaslr-seed", seed) || fdt_pack(result))
 		return -1;
 	return 0;

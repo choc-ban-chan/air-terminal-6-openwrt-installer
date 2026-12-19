@@ -69,7 +69,7 @@ class BootProfileTest(unittest.TestCase):
         for name in ('memory', 'memory@80000000', 'reserved-memory'):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'memory'):
                 check_boot_profile(node(**{name: node()}))
-        for name in ('kaslr-seed', 'openwrt,air6-mdma-reservations', 'atag,devinfo', 'atag,chipid'):
+        for name in ('kaslr-seed', 'rng-seed', 'openwrt,air6-mdma-reservations', 'atag,devinfo', 'atag,chipid'):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
                 candidate = board()
                 candidate['children']['chosen']['properties'][name] = bytes(8)

@@ -314,6 +314,10 @@ int ioctl(int fd, int request, ...)
 				int staged_length;
 				const void *staged_seed = fdt_getprop(staged, fdt_path_offset(staged, "/chosen"), "kaslr-seed", &staged_length);
 				if (!staged_seed || staged_length != 8 || memcmp(staged_seed, seed, 8)) abort();
+				seed = fdt_getprop(fdt, chosen, "rng-seed", &length);
+				staged_seed = fdt_getprop(staged, fdt_path_offset(staged, "/chosen"), "rng-seed", &staged_length);
+				if (!seed || !staged_seed || length != 32 || staged_length != 32 ||
+				    memcmp(staged_seed, seed, 32)) abort();
 				const void *mdma = fdt_getprop(fdt, chosen, "openwrt,air6-mdma-reservations", &length);
 				if (!mdma || length != 16 || fdt_num_mem_rsv(fdt) != 1) abort();
 				observed++;
