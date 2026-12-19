@@ -10,7 +10,7 @@ import time
 
 def serial_ports():
     if sys.platform != 'win32':
-        patterns = ('/dev/cu.usb*',) if sys.platform == 'darwin' else (
+        patterns = ('/dev/cu.usb*', '/dev/cu.SLAB_USBtoUART*', '/dev/cu.wchusbserial*') if sys.platform == 'darwin' else (
             '/dev/ttyUSB*', '/dev/ttyACM*')
         return sorted({name for pattern in patterns for name in glob.glob(pattern)})
 
@@ -234,7 +234,7 @@ def open_serial(name):
     if sys.platform == 'win32':
         return WindowsPort(name)
     if not isinstance(name, str) or not re.fullmatch(
-            r'/dev/(?:cu\.usb[\w.-]+|ttyUSB\d+|ttyACM\d+|pts/\d+|ttys\d+)', name):
+            r'/dev/(?:cu\.(?:usb[\w.-]+|(?:SLAB_USBtoUART|wchusbserial)[\w.-]*)|ttyUSB\d+|ttyACM\d+|pts/\d+|ttys\d+)', name):
         raise ValueError('Select a serial terminal device')
     return PosixPort(name)
 
@@ -280,13 +280,13 @@ def _probe_early_shell(port, timeout=3):
 
 
 def acquire_early_shell(port, timeout=90, cancel=None, on_stage=None):
-    """Acquire Stock B early shell automatically from power-cycle LK boot."""
+    """Acquire stock early shell automatically from power-cycle LK boot."""
     if on_stage:
         on_stage('wait_power')
     lk_prompts = (b'\n] ', b'\r] ')
     _, matched = _read_until(port, (b'app gem_boot',) + lk_prompts, timeout, cancel=cancel)
     if matched is None:
-        raise TimeoutError('Timed out waiting for Stock B startup; power-cycle the router and try again')
+        raise TimeoutError('Timed out waiting for stock startup; power-cycle the router and try again')
     if on_stage:
         on_stage('booting')
     if matched == b'app gem_boot':
@@ -306,10 +306,10 @@ def acquire_early_shell(port, timeout=90, cancel=None, on_stage=None):
     send_echoed_line(port, 'repeat 1 60000 help')
     _, tty_msg = _read_until(port, (b"can't access tty; job control turned off",), 90, cancel=cancel)
     if tty_msg is None:
-        raise TimeoutError('Timed out waiting for the Stock B early shell startup')
+        raise TimeoutError('Timed out waiting for the stock early shell startup')
     _, shell = _read_until(port, (b'# ',), 15, cancel=cancel)
     if shell is None:
-        raise TimeoutError('Timed out waiting for the Stock B early shell prompt')
+        raise TimeoutError('Timed out waiting for the stock early shell prompt')
     _drain(port, 0.2, max_wait=1.5)
 
 
@@ -339,7 +339,7 @@ def _configure_early_lan(port, pc_ip, cancel=None):
 
 
 def prepare_early_shell_lan(name, pc_ip, boot_timeout=90, cancel=None, on_stage=None):
-    """Acquire Stock B early shell and bring up eth0 on pc_ip's subnet before PC binds HTTP."""
+    """Acquire stock early shell and bring up eth0 on pc_ip's subnet before PC binds HTTP."""
     with open_serial(name) as port:
         ready = False
         try:
@@ -348,7 +348,7 @@ def prepare_early_shell_lan(name, pc_ip, boot_timeout=90, cancel=None, on_stage=
             ready = False
         if not ready:
             if boot_timeout <= 0:
-                raise ValueError('Open the prepared Stock B shell and try again')
+                raise ValueError('Open the prepared stock shell and try again')
             acquire_early_shell(port, timeout=boot_timeout, cancel=cancel, on_stage=on_stage)
             if not _probe_early_shell(port, timeout=5):
                 raise ValueError('Acquired shell did not match a stock early shell')
@@ -373,9 +373,9 @@ def send_to_prepared_shell(name, bootstrap, boot_timeout=0, cancel=None, pc_ip=N
                 return
         except (TimeoutError, ValueError):
             if boot_timeout <= 0:
-                raise ValueError('Open the prepared Stock B shell and try again')
+                raise ValueError('Open the prepared stock shell and try again')
         if boot_timeout <= 0:
-            raise ValueError('Open the prepared Stock B shell and try again')
+            raise ValueError('Open the prepared stock shell and try again')
         acquire_early_shell(port, timeout=boot_timeout, cancel=cancel)
         if not _probe_early_shell(port, timeout=5):
             raise ValueError('Acquired shell did not match a stock early shell')

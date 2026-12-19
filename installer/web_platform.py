@@ -67,7 +67,7 @@ def _windows_ipv4():
             raise OSError('IPv4 adapter response too large')
         buffer = ctypes.create_string_buffer(size.value)
         first = ctypes.cast(buffer, ap)
-        status = get(socket.AF_INET, 2 | 4 | 8, None, first, ctypes.byref(size))
+        status = get(socket.AF_INET, 2 | 4 | 8 | 0x100, None, first, ctypes.byref(size))
         if status == 111:
             continue
         if status:
@@ -76,7 +76,8 @@ def _windows_ipv4():
         current = first
         while current:
             adapter = current.contents
-            if adapter.status == 1:
+            # A direct Ethernet link can be down while waiting for power.
+            if adapter.status == 1 or adapter.type == 6:
                 address = adapter.unicast
                 while address:
                     entry = address.contents
@@ -84,7 +85,7 @@ def _windows_ipv4():
                         raw = ctypes.string_at(entry.socket.address, 8)
                         if int.from_bytes(raw[:2], 'little') == socket.AF_INET:
                             rows.append({'address': socket.inet_ntop(socket.AF_INET, raw[4:8]),
-                                         'interface': adapter.friendly or 'Ethernet'})
+                                         'interface': adapter.friendly or 'Ethernet', 'link_up': adapter.status == 1})
                     address = entry.next
             current = adapter.next
         return rows
@@ -112,7 +113,7 @@ def _darwin_manual_ipv4():
 
 
 def detect_ipv4():
-    """Return assigned, up IPv4 interfaces without commands or outbound packets."""
+    """Return IPv4 candidates without commands or outbound packets."""
     try:
         rows = _windows_ipv4() if os.name == 'nt' else _unix_ipv4()
         if sys.platform == 'darwin':

@@ -3,6 +3,7 @@
 import ipaddress
 import os
 import re
+import shutil
 from pathlib import Path
 
 import backup
@@ -36,7 +37,10 @@ def plan(action, params):
         changes = []
     target = {key: params[key] for key in ('slot', 'mode', 'current_sha256', 'target_sha256',
               'sha256', 'p43_sectors', 'p44_sectors', 'p45_sectors') if key in params}
-    return {'action': action, 'target': target, 'changes': changes, 'confirmation_required': bool(changes),
+    warnings = []
+    if action in ('backup', 'setup', 'loader-update') and params.get('backup'):
+        warnings = ['KEEP_BACKUP_PRIVATE'] + destination_warnings(params['backup'])
+    return {'warnings': warnings, 'action': action, 'target': target, 'changes': changes, 'confirmation_required': bool(changes),
             'preserves': ['boot0/1', 'calibration', 'stock SquashFS', 'all unlisted partitions']}
 
 
@@ -118,6 +122,16 @@ def normalized(action, params):
     return values
 
 
+def destination_warnings(directory):
+    path = Path(directory).expanduser().resolve()
+    return ['BACKUP_INSIDE_INSTALLER'] if Path(__file__).resolve().parents[1] in path.parents else []
+
+
+def check_space(directory, minimum):
+    if shutil.disk_usage(directory).free < minimum:
+        raise ValueError(f'Insufficient free space. Allow {minimum // (1024**2)} MiB in the destination.')
+
+
 def setup_steps(params):
     return ['backup'] + (['fota'] if params['prevent_updates'] else []) + ['install', 'slot']
 
@@ -136,6 +150,9 @@ class Operation:
                 self.backup.parent.mkdir(mode=0o700, exist_ok=True)
             if not self.backup.parent.is_dir():
                 raise ValueError('Choose an existing parent folder for the new backup')
+            check_space(self.backup.parent, (4 if action == 'loader-update' else 4096) * 1024**2)
+        if action == 'rollback':
+            check_space(work, 4096 * 1024**2)
         rows = device.runtime_manifest(runtime)
         tools = ['air6-device-agent']
         if action in ('inspect', 'setup', 'install', 'rollback', 'format-data'):

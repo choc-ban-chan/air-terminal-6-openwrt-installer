@@ -62,7 +62,7 @@ def pick_native_folder(initial='', prompt=''):
             '  return POSIX path of f\n'
             'end tell'
         )
-        run = subprocess.run(['osascript', '-e', script], capture_output=True, text=True, env=env, timeout=300)
+        run = subprocess.run(['osascript', '-e', script], capture_output=True, text=True, encoding="utf-8-sig", env=env, timeout=300)
         if run.returncode == 0 and run.stdout.strip():
             return {'available': True, 'path': run.stdout.strip().rstrip('/'), 'cancelled': False}
         if '-128' in run.stderr or 'User canceled' in run.stderr:
@@ -73,6 +73,7 @@ def pick_native_folder(initial='', prompt=''):
         if not ps:
             return {'available': False}
         script = (
+            '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);'
             'Add-Type -AssemblyName System.Windows.Forms;'
             '$d = New-Object System.Windows.Forms.FolderBrowserDialog;'
             '$d.Description = $env:AIR6_PROMPT;'
@@ -80,7 +81,7 @@ def pick_native_folder(initial='', prompt=''):
             '$d.ShowNewFolderButton = $true;'
             'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }'
         )
-        run = subprocess.run([ps, '-NoProfile', '-STA', '-Command', script], capture_output=True, text=True, env=env, timeout=300)
+        run = subprocess.run([ps, '-NoProfile', '-STA', '-Command', script], capture_output=True, text=True, encoding="utf-8-sig", env=env, timeout=300)
         if run.returncode == 0:
             picked = run.stdout.strip()
             return {'available': True, 'path': picked, 'cancelled': not bool(picked)}
