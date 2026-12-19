@@ -71,8 +71,8 @@ utility. No new vendor
 parser, authentication key or binary is imported. Test FIT/DTB fixtures are
 synthetic, nonbootable inputs generated from in-tree source using dtc.
 
-Changed FIT loader/agent test builds use GCC 15.3.0 (OpenWrt toolchain), while
-qualified unchanged tools retain their recorded compiler provenance. Its source
+The loader and agent use OpenWrt GCC 14.4.0. Earlier FIT and agent
+test builds used GCC 15.3.0. The latter compiler's source
 archive is `gcc-15.3.0.tar.xz`, SHA-256
 `fa59c1beef8995f27c4d71c1df227587189315d3e6faff1bb4306e61b0c530eb`,
 from https://ftp.gnu.org/gnu/gcc/gcc-15.3.0/gcc-15.3.0.tar.xz.

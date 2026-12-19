@@ -32,7 +32,7 @@ Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39)
   ▼
 /etc/rc.d/S00-air6-openwrt ──▶ /usr/libexec/air6-autoboot ──▶ air6-stock-s00
   │
-  ├─ Check fails / retry > 2 ──▶ Exit cleanly (Stock Slot B boots normally)
+  ├─ Admission fails / retry > 2 ──▶ Exit cleanly (Stock Slot B boots normally)
   │
   ▼ (All checks pass)
 Read FIT from p44 (openwrt_kernel) ──▶ Extract Image + DTB into tmpfs
@@ -53,58 +53,10 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
 /etc/init.d/bootcount (START=99) ──▶ Clear Slot B retry counter (1 or 2 -> 0)
 ```
 
-### Step-by-step handoff sequence
-
-1. **Early init hook (`S00-air6-openwrt`)**  
-   On normal stock Slot B startup, `procd` runs `/etc/rc.d/S00-air6-openwrt` before stock data-mount and networking services.
-   It invokes `/usr/libexec/air6-autoboot`, which launches `air6-stock-s00`.
-   Shell exit statuses 126 and 127 indicate that the launcher could not start the backend. Stock startup continues. A failed handoff or a crash requests a reset even if `sync` fails.
-
-2. **Environment & safety validation (`air6-stock-s00`)**  
-   Before touching any hardware or loading kernel modules, `air6-stock-s00` verifies:
-   - Stock Slot B identity (`/etc/knos-config/INPUT_VERSION == 1.01.46`, `/proc/sys/kernel/osrelease == 5.4.238`, PID 1 is `procd`, stock kernel cmdline).
-   - Internal eMMC `mmcblk0` GPT layout: exactly one `openwrt_kernel` and one `openwrt_rootfs` partition, both 4 KiB-aligned, non-overlapping, and inside the original `user_data` window (`LBA [1464384, 7667648)`).
-   - Neither OpenWrt partition is mounted or in use.
-   - `p1` (`misc`) BCAB record shows Slot B is preferred and `b_retry <= 2`.
-
-   If any check fails, `air6-stock-s00` exits without modifying hardware, allowing stock Slot B to boot normally.
-
-3. **FIT extraction & root PARTUUID resolution**  
-   `air6-stock-s00` reads the inline FIT directly from `openwrt_kernel` (raw partition, no filesystem), decompresses the `gzip` kernel if compressed, and writes `Image` and `board.dtb` into a private tmpfs directory.
-   Because stock Linux `5.4.238` does not expose `PARTUUID` in sysfs, it runs a static `partx` in read-only mode to read `openwrt_rootfs`'s live GPT `PARTUUID` and builds `root=PARTUUID=...`.
-
-4. **Board DTB preparation (`prepare-air6-board`)**  
-   `prepare-air6-board` inserts the qualified memory map and two fresh properties in `/chosen`.
-   Both the installer and preparer reject images with prefilled `kaslr-seed` or `rng-seed`.
-   The 8-byte KASLR read waits up to 12 seconds for the stock RNG. Once ready,
-   a separate nonblocking `getrandom` read supplies 32 bytes for the Linux RNG.
-   A failed, short or all-zero result stops handoff. The prepared DTB stays in tmpfs.
-   The loader validates the prepared board and reserves the active DMA buffers
-   reported by `air6_mdma_footprint.ko` before loading the kernel.
-
-   This loader requires an image that reads USB trims from eFuse and the PCIe
-   revision from the SoC chip ID registers. It supplies neither property.
-   The installer checks the selected DTB for direct references on enabled PHYs.
-   These checks cannot establish the behavior of a custom kernel. Pair the
-   loader with the matching kernel and board DTB (reference `54a4e7add1`).
-
-5. **Staging the kernel (`kexec_load`)**  
-   Stock Linux `5.4.238` was built without `CONFIG_KEXEC`.
-   The loader inserts `kexec_mod.ko` and `kexec_mod_arm64.ko`, warms up LAN1, and stages the OpenWrt `Image`, patched DTB, and kernel command line using `kexec` with `redir.so`.
-
-6. **Final recheck, watchdog arming, and hardware retirement**  
-   Right before switching kernels, the loader:
-   - Rechecks the storage layout and Slot B retry counter.
-   - Remounts stock filesystems read-only.
-   - Arms the hardware watchdog via `air6_watchdog.ko` (31-second timeout) so a hang during handoff or early OpenWrt boot triggers a hardware reset.
-   - Brings down Ethernet and unbinds USB.
-   - Checks whether the MT7996 needs an external reset.
-   - Retires the remaining controllers and executes `kexec`.
-
-   See [Hardware handoff](#hardware-handoff) for the order and failure checks.
-
-7. **OpenWrt boot completion (`START=99` `bootcount`)**  
-   Once OpenWrt finishes booting userspace, `/etc/init.d/bootcount` locates `misc` on `mmcblk0`, validates the BCAB header, and clears only Slot B's retry byte (`1 or 2 -> 0`) with `fsync` and readback verification.
+See the [loader guide](loader/README.md) for the exact order of checks,
+the image contract and the point after which recovery requires a reset.
+The installer checks direct PHY references on enabled devices. These
+checks cannot establish the behavior of a custom kernel.
 
 ### Hardware handoff
 
@@ -141,21 +93,15 @@ probes the device. It never writes the PAD value or forces a driver variant.
    PAD reading of `0x0004a400`. Release the GPIO. A failed reset or
    failure to restore PCI access stops the handoff and requests recovery.
 
-This sequence runs in the v1.0.2 Slot B loader. Direct boot bypasses it.
+This sequence runs in the bundled Slot B loader. Direct boot bypasses it.
 Updating the PC installer or running OpenWrt sysupgrade leaves the installed
 loader unchanged. See [existing installations](README.md#existing-installations).
 
-### Why ~15.4 MiB of RAM stays reserved (DMA / MDMA isolation)
+### DMA reservations
 
-Because OpenWrt boots via `kexec` from a running stock kernel rather than a cold hardware reset, some DMA / MDMA buffers initialized by LK and stock firmware cannot currently be fully quiesced and reclaimed without risking memory corruption in OpenWrt.
-`prepare-air6-board` supplies the fixed memory map, including `/reserved-memory`.
-For live MDMA buffers, S00 reads `air6_mdma_footprint.ko` before `kexec_load`.
-`reserve_fdt()` adds those ranges to the FDT reservation table and records the
-same address/size pairs in `/chosen/openwrt,air6-mdma-reservations`.
-S00 reads the footprint again after loading the kernel and stops if it changed.
-The reserved size depends on the live ranges.
-
-> **Help wanted**: If you know how to cleanly stop or reset these stock DMA / MDMA engines before `kexec` so this memory can be safely reclaimed, pull requests and technical insights are very welcome.
+The [memory contract](loader/README.md#image-and-memory-contract) covers
+fixed reservations and live RX pages that must survive the switch.
+The amount of reserved memory depends on the live ranges.
 
 ---
 
@@ -271,7 +217,7 @@ Both builds are reproducible (fixed `SOURCE_DATE_EPOCH`, stripped, no build IDs 
 
 ### 1. Build the Persistent Boot Loader (`kit/`)
 
-Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, dtc 1.7.2, xxd, `patch`, and GNU Make.
+Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, dtc, xxd, `patch`, and GNU Make.
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -280,13 +226,17 @@ export ZLIB_PREFIX="$STAGING_DIR/target-aarch64_cortex-a53_musl/usr"
 export STOCK_KERNEL_BUILD=/build/stock/output
 export KEXEC_ARCHIVE=/build/sources/kexec-tools-2.0.32.tar.xz
 export UTIL_LINUX_ARCHIVE=/build/sources/util-linux-2.42.2.tar.xz
-sh loader/build.sh ./kit-rebuilt
+sh loader/build.sh ./kit
 ```
 
 ### 2. Build the RAM Installer Runtime (`installer-runtime/`)
 
 Requirements: OpenWrt AArch64 musl toolchain, unchanged `e2fsprogs-1.47.4.tar.xz`, and `util-linux-2.42.2.tar.xz` (see [PROVENANCE.md](PROVENANCE.md)).
-Place the reviewed loader output at `kit/` before running so `kit.tar` is packaged into the runtime.
+Run from a clean checkout with the reviewed loader at `kit/`.
+Both scripts require a new output directory. The loader checks the compiled
+memory map hash before embedding it. Use dtc 1.7.0 or 1.7.2. Keep the
+prepared kernel compiler separate from the musl compiler. Set
+`KERNEL_CROSS_COMPILE` if its prefix differs from `aarch64-linux-gnu-`.
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -314,7 +264,28 @@ python3 tests/test-fota-parser.py
 python3 tests/test-retire.py loader/modules/air6_power_retire.c /tmp/air6-retire-test
 ```
 
+### Loader fault tests (Linux)
+
+Use a temporary directory for the patched redirect helper and test output.
+
+```sh
+work=$(mktemp -d)
+cp -R loader/kexec-mod/user "$work/"
+patch -d "$work" -p1 < loader/redir-getrandom.patch
+patch -d "$work" -p1 < loader/redir-fd.patch
+cc -D_GNU_SOURCE -I"$work/user" tests/test-redir.c -ldl -o "$work/test-redir"
+cc -D_GNU_SOURCE -Iloader/fit tests/test-write.c -o "$work/test-write"
+(cd "$work" && ./test-write && ./test-redir)
+```
+
 ### Checksum verification (release package)
+
+Verify the reference package with its kit and RAM runtime present.
+For a new build, compare two clean outputs and review changes before
+regenerating the manifests. The RAM build emits a complete directory.
+Use its contents as `installer-runtime/bin/` in a separate staging copy
+for the integration tests.
+
 
 ```sh
 shasum -a 256 -c SOURCE.sha256
