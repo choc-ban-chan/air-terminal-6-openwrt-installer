@@ -258,23 +258,31 @@ def kit_files(kit):
         regular(kit)
         if kit.stat().st_size > 2 * MIB:
             raise ValueError('oversized kit archive')
-        seen = set()
-        with tarfile.open(kit, 'r:') as archive:
-            for member in archive:
-                name = member.name.removeprefix('./').rstrip('/')
-                if not name or name.startswith('/') or '..' in name.split('/') or name in seen or member.uid or member.gid:
-                    raise ValueError('unsafe or duplicate kit member')
-                seen.add(name)
-                if member.isdir():
-                    if name not in ('etc', 'etc/init.d', 'etc/rc.d', 'usr', 'usr/libexec', 'usr/libexec/air6-boot'):
-                        raise ValueError('unexpected kit directory')
-                    continue
-                if member.issym():
-                    files[name] = (None, member.linkname, member.mode)
-                elif member.isfile() and member.size <= 2 * MIB:
-                    files[name] = (archive.extractfile(member).read(), None, member.mode)
-                else:
-                    raise ValueError('unexpected kit archive member')
+        return kit_members(kit.read_bytes())
+    return files
+
+
+def kit_members(data):
+    if len(data) > 2 * MIB:
+        raise ValueError('oversized kit archive')
+    files = {}
+    seen = set()
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as archive:
+        for member in archive:
+            name = member.name.removeprefix('./').rstrip('/')
+            if not name or name.startswith('/') or '..' in name.split('/') or name in seen or member.uid or member.gid:
+                raise ValueError('unsafe or duplicate kit member')
+            seen.add(name)
+            if member.isdir():
+                if name not in ('etc', 'etc/init.d', 'etc/rc.d', 'usr', 'usr/libexec', 'usr/libexec/air6-boot'):
+                    raise ValueError('unexpected kit directory')
+                continue
+            if member.issym():
+                files[name] = (None, member.linkname, member.mode)
+            elif member.isfile() and member.size <= 2 * MIB:
+                files[name] = (archive.extractfile(member).read(), None, member.mode)
+            else:
+                raise ValueError('unexpected kit archive member')
     return files
 
 
@@ -329,9 +337,10 @@ def validate_files(files, previous=False):
     return entries
 
 
-def kit_archive(files, path):
+def kit_bytes(files):
+    stream = io.BytesIO()
     parents = {parent.as_posix() for name in files for parent in PurePosixPath(name).parents if str(parent) != '.'}
-    with tarfile.open(path, 'w', format=tarfile.USTAR_FORMAT) as archive:
+    with tarfile.open(fileobj=stream, mode='w', format=tarfile.USTAR_FORMAT) as archive:
         for name in sorted(parents | set(files)):
             info = tarfile.TarInfo(name)
             info.mtime = 1796083200
@@ -346,6 +355,11 @@ def kit_archive(files, path):
             else:
                 info.mode, info.size = (0o755 if mode & 0o111 else 0o644), len(data)
                 archive.addfile(info, io.BytesIO(data))
+    return stream.getvalue()
+
+
+def kit_archive(files, path):
+    Path(path).write_bytes(kit_bytes(files))
     return path
 
 

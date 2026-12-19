@@ -207,13 +207,13 @@ python3 installer/air6-install.py device-setup ./air6-stock-backup --prevent-upd
 
 ### 保守コマンド
 
-書き込み範囲を確認してから YES と入力します。`--plan` は PC 側の事前確認のみです。ローダーを戻す場合、確認と更新の両方で `--restore-kit ./saved-loader/kit.tar` を指定し、新しい退避先を選んでください。更新で使う 2 つのハッシュは直前の確認結果から転記します。
+書き込み範囲を確認してから YES と入力します。`--plan` は PC 側の事前確認のみです。更新先は同梱版のみです。更新で使う 2 つのハッシュは直前の確認結果から転記します。
 
 ```sh
 python3 installer/air6-install.py device-verify ./air6-stock-backup --json
 python3 installer/air6-install.py device-loader-update --dry-run \
     --listen <HOST_IP> --runtime installer-runtime/bin
-python3 installer/air6-install.py device-loader-update --backup ./saved-loader \
+python3 installer/air6-install.py device-loader-update \
     --listen <HOST_IP> --runtime installer-runtime/bin \
     --current-sha256 CURRENT_SHA256 --target-sha256 TARGET_SHA256
 
@@ -251,7 +251,7 @@ CLI とローカル Web API は同じ agent を使用します。実機試験は
 
 - `device-selective-restore` には `--backup DIR`、`--target`、`--recovery-slot` を指定します。正常で優先起動に設定された純正 Early Shell を使います。A からは `slot-b`（p39 → p38）、B からは `slot-a`（p26 → p25）を復元できます。対応するもう一方の内容が一致するときは単体指定も可能です。p39 全体を戻すとローダーと設定も置き換わります。p43 は位置と容量が同じ場合に限ります。
 - 純正の `device-image-write` には同じ指定と、対象ごとに `--part PART FILE SHA256` が必要です。同一端末のバックアップで端末と復旧先を確認します。書き込むファイルはバックアップと異なっても構いません。入力ファイルごとに信頼できる SHA-256 を指定してください。boot は Android v2 形式で、末尾の空き領域をゼロで埋めます。rootfs は保存時と同じ SquashFS と ext4 の境界を持つ全領域の非圧縮イメージを使います。署名や起動可否は検証しません。ファームウェアの組み合わせは事前に確認してください。p43 は選択復元専用です。
-- A からの `device-reflash`、OpenWrt ペア書込み、`device-loader-update` には対応する B で取得した `--recovery-backup DIR` が必要です。B の boot と rootfs の読み取り専用部分を照合します。ローダー更新は既知の導入版に限り、現行版の退避先には別の新規ディレクトリを使います。
+- A からの `device-reflash`、OpenWrt ペア書込み、`device-loader-update` には対応する B で取得した `--recovery-backup DIR` が必要です。B の boot と rootfs の読み取り専用部分を照合します。ローダー更新は既知の導入版に限ります。
 - これらの書込みにはライブ計画のダイジェストと明示確認が必要です。起動設定は保持します。切替前には両スロットの状態を確認してください。
 
 終了コード 6 は書込みが始まった可能性を示します。電源とバックアップを保ち、再試行せずに起動制御と領域構成を再確認してください。今回の形式では expdb の配置情報のみを残します。旧開発版のバックアップには取得時のインストーラーを保管してください。

@@ -1071,6 +1071,10 @@ async function testLoaderVersions() {
     assert.ok(!mismatch.textContent.includes(labels.loader_same_note));
     assert.ok(mismatch.querySelector('details').textContent.includes(dr.current_sha256));
     dr.current_version = null;
+    doc.getElementById('address').value = '127.0.0.1';
+    assert.ok(!render().querySelector('input[type=text]'));
+    assert.ok(context.checkActionReadyForPlan('loader-update').ok);
+    assert.ok(!('backup' in context.buildActionParams('loader-update', false)));
     assert.ok(render().textContent.includes(labels.loader_unversioned));
     dr.current_version = dr.target_version;
     dr.current_sha256 = dr.target_sha256;

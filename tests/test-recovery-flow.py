@@ -123,16 +123,15 @@ def main(args, work):
             call(action, *options, *common, '--plan-digest', live['plan_digest'])
             assert all(digest(f'{loop}p{n}') == h for n, h in protected.items())
         print('PASS A early shell B payload repair via reflash and paired image-write', flush=True)
-        for index, restore in enumerate((['--restore-kit', args.previous], [])):
-            options = common + restore
-            hashes = call('loader-update', *options, '--dry-run')
-            options.extend(['--backup', work / f'loader-{index}', '--current-sha256', hashes['current_sha256'],
-                            '--target-sha256', hashes['target_sha256']])
-            live = call('loader-update', *options, '--live-plan')['plan']
-            result = call('loader-update', *options, '--plan-digest', live['plan_digest'])
-            assert result['status'] == 'updated'
-            assert all(digest(f'{loop}p{n}') == h for n, h in protected.items() if n != 39)
-        print('PASS A early shell loader exchange and return, protected extents unchanged', flush=True)
+        fixture.seed_previous_loader(loop, work, args.previous)
+        hashes = call('loader-update', *common, '--dry-run')
+        assert hashes['current_version'] is None
+        options = common + ['--current-sha256', hashes['current_sha256'], '--target-sha256', hashes['target_sha256']]
+        live = call('loader-update', *options, '--live-plan')['plan']
+        result = call('loader-update', *options, '--plan-digest', live['plan_digest'])
+        assert result['status'] == 'updated'
+        assert all(digest(f'{loop}p{n}') == h for n, h in protected.items() if n != 39)
+        print('PASS A early shell update from unversioned loader, protected extents unchanged', flush=True)
 
 
 if __name__ == '__main__':

@@ -80,7 +80,7 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         warnings.append('IMAGE_COMPATIBILITY_NOT_CHECKED')
         if any(key in changes for key in ('p25', 'p38')):
             warnings.append('SHORT_BOOT_IMAGES_ZERO_PADDED')
-    if action in ('backup', 'setup', 'loader-update') and params.get('backup'):
+    if action in ('backup', 'setup') and params.get('backup'):
         warnings = ['KEEP_BACKUP_PRIVATE'] + destination_warnings(params['backup'])
     erases = []
     preserves = ['boot0/1', 'calibration', 'all unlisted partitions']
@@ -180,7 +180,7 @@ def failure(error, message=None, write_started=False, *, last_write=None):
                 'Do not retry, reboot or run rollback automatically. '
                 'Inspect boot control and storage from the healthy stock shell.')
         if last_write.get('operation') == 'loader-update':
-            hint += ' Keep the exported kit.tar and check both air6-boot and .air6-update on p39.'
+            hint += ' Check both air6-boot and .air6-update on p39.'
         elif last_write.get('target') in ('p25', 'p26', 'p38', 'p39', 'p44', 'p45'):
             hint += ' Keep the healthy stock slot active. Verify both images before any slot switch.'
     else:
@@ -222,15 +222,13 @@ def normalized(action, params):
         raise ValueError('Unknown operation')
     allowed = {'listen', 'advertise', 'port', 'backup', 'image', 'sha256', 'p43_sectors', 'p45_sectors', 'p44_sectors', 'mode', 'slot', 'wizard', 'uart', 'prevent_updates', 'skip_backup'}
     if action == 'loader-update':
-        allowed = {'listen', 'advertise', 'port', 'uart', 'backup', 'dry_run',
-                   'current_sha256', 'target_sha256', 'restore_kit'}
+        allowed = {'listen', 'advertise', 'port', 'uart', 'dry_run',
+                   'current_sha256', 'target_sha256'}
         if type(params.get('dry_run', False)) is not bool:
             raise ValueError('Invalid preview option')
         for key in ('current_sha256', 'target_sha256'):
             if not params.get('dry_run') and not re.fullmatch('[0-9a-f]{64}', str(params.get(key, ''))):
                 raise ValueError('Preview both loader versions before applying')
-        if not params.get('dry_run') and not str(params.get('backup', '')).strip():
-            raise ValueError('Choose a new loader backup folder')
     if action in ('image-write', 'selective-restore'):
         allowed = {'listen', 'advertise', 'port', 'uart', 'target', 'recovery_slot', 'backup'}
         if stock_inputs(action, params):
@@ -290,7 +288,7 @@ def normalized(action, params):
     port = values.setdefault('port', 0)
     if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
         raise ValueError('The transfer port must be 0 (automatic) or 1024–65535')
-    for key in ('backup', 'image', 'sha256', 'mode', 'slot', 'restore_kit', 'recovery_backup'):
+    for key in ('backup', 'image', 'sha256', 'mode', 'slot', 'recovery_backup'):
         value = values.get(key, '')
         if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
             raise ValueError('Invalid ' + key)
@@ -337,14 +335,14 @@ class Operation:
         self.runtime, self.work = Path(runtime), work
         self.backup = Path(params['backup']).expanduser().absolute() if 'backup' in params else None
         self.sizes = tuple(params.get(k) for k in ('p43_sectors', 'p45_sectors', 'p44_sectors'))
-        if action in ('backup', 'setup') or (action == 'loader-update' and not params.get('dry_run')):
+        if action in ('backup', 'setup'):
             if os.path.lexists(self.backup):
                 raise ValueError('The backup folder already exists. Choose a new folder.')
             if self.backup.parent == Path.home() / 'air6-backups':
                 self.backup.parent.mkdir(mode=0o700, exist_ok=True)
             if not self.backup.parent.is_dir():
                 raise ValueError('Choose an existing parent folder for the new backup')
-            check_space(self.backup.parent, (4 if action == 'loader-update' else 4096) * 1024**2)
+            check_space(self.backup.parent, 4096 * 1024**2)
         if action == 'rollback':
             check_space(work, 4096 * 1024**2)
         self.inputs = {}

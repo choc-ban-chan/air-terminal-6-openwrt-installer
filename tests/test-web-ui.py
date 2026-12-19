@@ -459,7 +459,10 @@ class WebTest(unittest.TestCase):
         self.assertFalse(self.post('/api/plan', request)[1]['confirmation_required'])
         params['dry_run'] = False
         self.assertEqual(self.post('/api/jobs', request)[0], 400)
-        params.update(current_sha256='a'*64, target_sha256='b'*64, backup='saved-kit')
+        params.update(current_sha256='a'*64, target_sha256='b'*64)
+        for key in ('backup', 'restore_kit'):
+            invalid = dict(request, params={**params, key: 'unused'})
+            self.assertEqual(self.post('/api/plan', invalid)[0], 400)
         self.assertEqual(self.post('/api/jobs', request)[0], 403)
         confirmation = self.post('/api/confirm', request)[1]
         self.assertTrue(confirmation['plan']['confirmation_required'])

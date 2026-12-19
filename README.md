@@ -214,13 +214,13 @@ python3 installer/air6-install.py device-setup ./air6-stock-backup --prevent-upd
 
 ### Maintenance commands
 
-Review the changes and type YES to confirm writes. Use `--plan` for PC checks only. Copy both hashes from the live preview. To restore a saved loader, pass `--restore-kit ./saved-loader/kit.tar` to both preview and update and choose a new backup folder.
+Review the changes and type YES to confirm writes. Use `--plan` for PC checks only. Copy both hashes from the live preview. The update installs only the bundled loader.
 
 ```sh
 python3 installer/air6-install.py device-verify ./air6-stock-backup --json
 python3 installer/air6-install.py device-loader-update --dry-run \
     --listen <HOST_IP> --runtime installer-runtime/bin
-python3 installer/air6-install.py device-loader-update --backup ./saved-loader \
+python3 installer/air6-install.py device-loader-update \
     --listen <HOST_IP> --runtime installer-runtime/bin \
     --current-sha256 CURRENT_SHA256 --target-sha256 TARGET_SHA256
 
@@ -258,7 +258,7 @@ The CLI and local Web API use the same agent. Hardware testing is pending. The c
 
 - For `device-selective-restore`, specify `--backup DIR`, `--target` and `--recovery-slot`. Run the healthy, preferred stock early shell. Use A for `slot-b` (p39 then p38) and B for `slot-a` (p26 then p25). You may select one of these partitions if its counterpart matches. Full p39 replacement also replaces the loader and settings. Restoring p43 requires identical geometry.
 - For `device-image-write` on stock targets, use the same options and one `--part PART FILE SHA256` per selected partition. Use a trusted SHA-256 for each input file. The same-device backup identifies the unit and protects the recovery slot. The files may differ from the backup. Supply an Android v2 boot image (the installer fills any remaining space with zeros) or a full raw rootfs with the saved SquashFS/ext4 boundary. Check the firmware pairing yourself. The installer cannot confirm signature validity or bootability. p43 is restore-only.
-- For `device-reflash`, paired OpenWrt image writing or `device-loader-update` from A, supply `--recovery-backup DIR` from the supported B shell. B boot and the immutable root must still match. Loader replacement requires a recognized installed version. Use a separate new directory for the exported loader.
+- For `device-reflash`, paired OpenWrt image writing or `device-loader-update` from A, supply `--recovery-backup DIR` from the supported B shell. B boot and the immutable root must still match. Loader replacement requires a recognized installed version.
 - These writes require the live plan digest and explicit confirmation. They leave boot control unchanged. Inspect both slots before any separate switch.
 
 Exit 6 means a write may have begun. Keep power connected, retain the backup and inspect the layout and boot state before recovery. Never retry automatically. Keep earlier development backups with their original installer. The current manifest keeps expdb geometry only.

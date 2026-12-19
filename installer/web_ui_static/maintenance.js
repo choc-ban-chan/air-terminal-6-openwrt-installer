@@ -47,7 +47,6 @@ const actState={
   selBackup:'',
   selTarget:'slot-b',
   selRecoverySlot:'a',
-  loaderBackup:'',
   loaderRecoveryBackup:'',
   loaderSlotAMode:false,
   loaderDryRun:null,
@@ -193,7 +192,6 @@ function buildActionParams(id,forPreview){
     p.recovery_slot=actState.selRecoverySlot;
   }else if(id==='loader-update'){
     p.dry_run=false;
-    p.backup=actState.loaderBackup.trim();
     if(loaderComparison()){
       p.current_sha256=actState.loaderDryRun.current_sha256;
       p.target_sha256=actState.loaderDryRun.target_sha256;
@@ -277,7 +275,6 @@ function checkActionReadyForPlan(id){
     if(!loaderComparison())return {ok:false,reason:''};
     if(actState.loaderDryRun.current_sha256===actState.loaderDryRun.target_sha256)return {ok:false,noop:true,reason:t('loader_same_note')};
     if(actState.loaderSlotAMode&&!actState.loaderRecoveryBackup.trim())return {ok:false,reason:''};
-    if(!actState.loaderBackup.trim())return {ok:false,reason:''};
     return {ok:true};
   }
   if(id==='reflash'){
@@ -374,8 +371,8 @@ function actionImpactData(id,planObj){
   if(id==='loader-update'){
     return {
       change:isJa
-        ? '旧ローダーを「'+(actState.loaderBackup.trim()||'（未指定）')+'」に退避し、p39 オーバーレイ内の起動ローダーだけを同梱版へ差し替えます。'
-        : 'Exports the current loader to "'+(actState.loaderBackup.trim()||'(not set)')+'" and replaces only the boot loader inside p39 overlay.',
+        ? 'p39 オーバーレイ内の起動ローダーだけを同梱版へ差し替えます。'
+        : 'Replaces only the boot loader inside the p39 overlay with the bundled version.',
       keep:isJa
         ? 'OpenWrt 本体（p44/p45）・設定・追加パッケージ・p46・純正 SquashFS 先頭領域・GPT・起動制御（p1）。'
         : 'OpenWrt OS (p44/p45), settings, packages, p46, stock SquashFS prefix, GPT, and boot control (p1).',
@@ -634,7 +631,6 @@ function buildActionSetupControls(id){
       }else{
         const sameNumber=dr.current_version&&dr.current_version===dr.target_version;
         wrap.append(el('p',{className:'info-note',textContent:t(sameNumber?'loader_number_match':'loader_different')}));
-        wrap.append(buildFolderField(t('loader_backup_lbl'),actState.loaderBackup,'new','loader-backup',v=>{actState.loaderBackup=v;onEdit()}));
       }
     }else{
       wrap.append(el('p',{className:'hint',textContent:t('loader_unknown_hint')}));

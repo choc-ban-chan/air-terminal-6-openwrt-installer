@@ -225,7 +225,7 @@ class Policy(unittest.TestCase):
             args._session = SimpleNamespace(write_started=True, last_write={'operation': 'loader-update'})
             raise KeyboardInterrupt
 
-        self.assertIn('kit.tar', invoke(lost, 6)['recovery_hint'])
+        self.assertIn('.air6-update', invoke(lost, 6)['recovery_hint'])
         self.assertIn('dedicated GPT recovery', operations.failure(ValueError('GPT copies differ'))['recovery_hint'])
 
         def timeout(args, work):

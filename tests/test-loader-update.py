@@ -114,13 +114,13 @@ def main(args, work):
                 (path.parent / 'extra').unlink(missing_ok=True)
                 (view / 'saved').replace(path)
         print('PASS foreign file, symlink, missing file and damaged runtime rejected read-only', flush=True)
+        entries = set(work.iterdir())
         args.stage_sync_fail = True
-        update(apply + ['--backup', work / 'failure'], 'original retained')
+        update(apply, 'original retained')
         args.stage_sync_fail = False
         check(args.previous)
-        assert digest(work / 'failure/kit.tar') == PREVIOUS
-        print('PASS injected staging sync failure preserved old loader and saved archive', flush=True)
-        assert update(apply + ['--backup', work / 'old'])['status'] == 'updated'
+        print('PASS injected staging sync failure preserved old loader', flush=True)
+        assert update(apply)['status'] == 'updated'
         check(current)
         inspect('available', LOADER_VERSION)
         for data in (b'1.0.0\n', b'999.999.999\n', b'01.2.3\n', b'1.2.3\x00\n', b'1.2.3', b'1.2.3\n\n',
@@ -151,19 +151,15 @@ def main(args, work):
             path.write_bytes(original)
         check(current)
         print('PASS bounded version probe and rejection of unknown kits even with a matching version', flush=True)
-        assert digest(work / 'old/kit.tar') == PREVIOUS
         before = digest(disk)
-        update(apply + ['--backup', work / 'stale'], 'changed since preview')
-        same = ['--current-sha256', candidate, '--target-sha256', candidate, '--backup', work / 'noop']
+        update(apply, 'changed since preview')
+        same = ['--current-sha256', candidate, '--target-sha256', candidate]
         assert update(same)['status'] == 'no-op'
-        assert digest(disk) == before and not (work / 'noop').exists()
-        restore = ['--current-sha256', candidate, '--target-sha256', PREVIOUS, '--backup', work / 'new',
-                   '--restore-kit', work / 'old/kit.tar']
-        assert update(restore)['status'] == 'updated'
-        assert digest(work / 'new/kit.tar') == candidate
-        check(args.previous)
-        inspect('unversioned')
-        print('PASS old -> new -> old, no-op, stale preview, ownership, modes, links, bytes and non-target disk', flush=True)
+        assert digest(disk) == before
+        assert set(work.iterdir()) - entries <= {work / 'device-writes'}
+        check(current)
+        inspect('available', LOADER_VERSION)
+        print('PASS bundled update without saved files, no-op, stale preview, modes, links and non-target disk', flush=True)
 
 
 if __name__ == '__main__':

@@ -67,10 +67,8 @@ def main():
             p.add_argument('--recovery-backup', type=Path)
         if action == 'device-loader-update':
             p.add_argument('--dry-run', action='store_true', help='inspect the live loader without writing')
-            p.add_argument('--backup', type=Path, help='new directory to hold the previous kit')
             p.add_argument('--current-sha256', help='installed kit digest from preview')
             p.add_argument('--target-sha256', help='target kit digest from preview')
-            p.add_argument('--restore-kit', type=Path, help='previously saved release kit.tar')
         if action == 'device-setup':
             p.add_argument('--prevent-updates', action='store_true')
         if action in ('device-setup', 'device-install'):

@@ -193,6 +193,23 @@ def preserve_stock_updates(loop, reference, numbers):
     return {n: flow.installer.digest(f'{loop}p{n}') for n in numbers}
 
 
+def seed_previous_loader(loop, work, previous):
+    """Set up a known unversioned loader on the disposable VM disk."""
+    from images import digest, MIB
+    from loader_update import PREVIOUS
+
+    assert re.fullmatch(r'/dev/loop[0-9]+', loop) and digest(previous) == PREVIOUS
+    view = work / 'legacy-view'
+    view.mkdir()
+    with flow.installer.loop(loop + 'p39', 4 * MIB, 60 * MIB) as tail:
+        with flow.installer.mounted(tail, view, 'ext4', 'rw'):
+            root = view / 'upper'
+            for path in (root / 'usr/libexec/air6-boot').iterdir():
+                assert path.is_file() and not path.is_symlink()
+                path.unlink()
+            subprocess.run(['tar', '-xf', previous, '-C', root], check=True)
+
+
 def main(args):
     reference = None
     p46_reference = None

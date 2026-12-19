@@ -181,7 +181,7 @@ Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 - **`device_inspect`**: Reads GPT, `misc` BCAB, `p39` overlay state, and `p43` usage (`resize2fs -f -P`).
 - **`device_backup`** saves the primary and backup GPT windows, both eMMC boot areas and p1–43 except p2 (expdb, geometry only). The 46 gzip images include both stock slots and user data. The installer reads each compressed file back, writes `manifest.json` with sizes and raw, stored and immutable prefix SHA-256 values, then publishes `SHA256SUMS`. Keep these private. The checksums detect damage and mixed files. They cannot authenticate an untrusted backup.
 - **`device-setup`** saves a fresh stock backup before any FOTA edit, checks protected regions and hashes all of p43 again before shrinking it. Installed snapshots cannot substitute for this backup.
-- **`device-loader-update`** exports and checks the installed kit against the supported releases. A confirmed change saves the prior kit to a new host directory, stages the runtime beside the original and exchanges the directories on ext4 with `renameat2(RENAME_EXCHANGE)`. It checks the result read-only, including the launcher, service link, prefix and unrelated overlay files. If interrupted, keep the backup and inspect both directories before attempting recovery. There is no automatic rollback.
+- **`device-loader-update`** checks the installed kit in memory against the supported releases. A confirmed change stages the bundled runtime beside the original and exchanges the directories on ext4 with `renameat2(RENAME_EXCHANGE)`. It checks the result read-only, including the launcher, service link, prefix and unrelated overlay files. If interrupted, inspect both directories before attempting recovery. There is no automatic rollback.
 - **`device_install`**: Runs `e2fsck`, shrinks `p43` with `resize2fs -f`, applies the 6-sector GPT split, writes and readback-verifies the FIT in `p44` and rootfs in `p45`, formats `p46` (if 4-partition), and installs `kit.tar` into `p39`'s writable overlay without modifying its SquashFS prefix.
 - **`device_reflash`**: Writes and readback-verifies `p44` and `p45`, zeroes up to 1 MiB past the SquashFS end to reset the OpenWrt overlay, and verifies unchanged GPT and BCAB. Stock firmware and `p46` are untouched.
 - **`device_format_data`**: Reformats `p46` with `mke2fs` and verifies GPT is unchanged.
@@ -279,10 +279,10 @@ inspection result expose `installer_version` and `bundled_loader_version`.
 The read-only probe reports `inspection.overlay.loader_version` and
 `loader_version_status` (available, unversioned, not_installed, invalid or
 unreadable). It reads at most 13 bytes of version data. A missing file is
-not proof of a particular release. Maintenance still exports the full kit
-and accepts only the packaged SHA-256 or the reviewed unversioned PREVIOUS
+not proof of a particular release. The update preview and execution check the full kit
+and accept only the packaged SHA-256 or the reviewed unversioned PREVIOUS
 archive. A dry run reports current_version and target_version, with null
-for the unversioned kit. Keep the saved kit and use both hashes for restore.
+for the unversioned kit. Use both preview hashes for the update. Only the bundled kit is a target.
 
 ### 1. Build the Persistent Boot Loader (`kit/`)
 

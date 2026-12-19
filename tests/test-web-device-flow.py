@@ -192,15 +192,25 @@ def main(args):
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
                                                                p43_sectors=262144,p45_sectors=262144,wizard=True),env)
                     assert installed['data']['filesystem']=='ext4' and installed['data']['label']=='openwrt_data'
+                    if args.previous:
+                        fixture.seed_previous_loader(loop,work,args.previous)
+                        state=client.operation('inspect',common,env)
+                        assert state['inspection']['overlay']['loader_version_status']=='unversioned'
+                        preview=client.operation('loader-update',dict(common,dry_run=True),env)
+                        assert preview['current_version'] is None and preview['target_version']==LOADER_VERSION
+                        result=client.operation('loader-update',dict(common,current_sha256=preview['current_sha256'],
+                            target_sha256=preview['target_sha256']),env)
+                        assert result['status']=='updated' and client.request('config')['snapshot'] is None
+                        print('PASS Web confirmed update from unversioned loader without a destination',flush=True)
                     state=client.operation('inspect',common,env)
                     assert state['inspection']['overlay']['loader_version']==LOADER_VERSION
                     loader=client.operation('loader-update',dict(common,dry_run=True),env)
                     assert loader['current_version']==loader['target_version']==LOADER_VERSION
                     assert client.request('config')['snapshot']['inspection']['overlay']['loader_version']==LOADER_VERSION
                     assert loader['current_sha256']==loader['target_sha256']
-                    noop=client.operation('loader-update',dict(common,backup=str(work/'loader-noop'),
+                    noop=client.operation('loader-update',dict(common,
                         current_sha256=loader['current_sha256'],target_sha256=loader['target_sha256']),env)
-                    assert noop['status']=='no-op' and not (work/'loader-noop').exists()
+                    assert noop['status']=='no-op'
                     assert client.request('config')['snapshot'] is None
                     print('PASS Web version metadata, loader preview and confirmed no-op with stale inspection cleared',flush=True)
                     before=flow.installer.digest(f'{loop}p46')
@@ -275,6 +285,7 @@ def main(args):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('runtime','kit','device-fixture','sysupgrade'):parser.add_argument('--'+name,required=True,type=Path)
+    parser.add_argument('--previous',type=Path)
     parser.add_argument('--sha256',required=True)
     with fixture.boot_areas():
         main(parser.parse_args())
