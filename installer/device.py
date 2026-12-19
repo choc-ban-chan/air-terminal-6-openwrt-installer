@@ -7,7 +7,6 @@ import os
 import re
 import shlex
 import shutil
-import struct
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -16,7 +15,7 @@ import backup
 from backup import checked_device_backup
 from device_gpt import Windows
 from images import MIB, SECTOR, digest, regular
-from upgrade import MEMBER, extract_upgrade
+from upgrade import extract_upgrade
 from fit import kernel_sectors
 from storage import check_rootfs, installer_layout
 

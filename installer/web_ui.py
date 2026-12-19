@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Loopback-only HTTP adapter to device.py; no device transaction is reimplemented."""
+"""Loopback HTTP adapter for shared installer operations."""
 import argparse
 import hashlib
 import hmac
@@ -11,7 +11,6 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -25,7 +24,7 @@ import device
 from device_transport import Session
 from images import MIB, digest, regular
 from operations import Operation, normalized, destructive, plan, failure, setup_steps, public_result
-from web_platform import Folders, detect_ipv4, display_path
+from web_platform import Folders, detect_ipv4
 
 ROOT = Path(__file__).resolve().parents[1]
 LIMIT = 512 * MIB

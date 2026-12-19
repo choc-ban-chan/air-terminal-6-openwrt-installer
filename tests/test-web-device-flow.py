@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Launch the real unprivileged web CLI and drive its HTTP API with the real RAM agent."""
 import argparse
-import hashlib
 import http.client
 import importlib.util
 import json

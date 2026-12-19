@@ -8,7 +8,6 @@ import tarfile
 import http.client
 import ipaddress
 import json
-import os
 import shutil
 import socket
 import struct
@@ -26,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 import web_platform
 import web_ui
-from web_assets import html_page, TEXT, SCRIPT
+from web_assets import TEXT, SCRIPT
 
 
 class FakeSession:
