@@ -708,14 +708,20 @@ def edit_fota(session, slot, data, config, desired, saved=None):
     return {'enabled': desired, 'changed': True}
 
 
-def device_fota(session, mode='status'):
+def fota_inputs(session):
+    return {slot: read_fota(session, slot) for slot in 'ab'}
+
+
+def device_fota(session, mode='status', reviewed=None):
     if mode not in ('status', 'disable', 'enable'):
         raise ValueError('invalid FOTA mode')
     info, windows = device_layout(session, inspect_only=mode == 'status')
     if windows.parts[26]['name'] != 'rootfs_a':
         raise ValueError('expected p26 rootfs_a')
     # Parse both files before authorizing either change.
-    inputs = {slot: read_fota(session, slot) for slot in ('a', 'b')}
+    inputs = fota_inputs(session)
+    if reviewed is not None and inputs != reviewed:
+        raise ValueError('FOTA configuration changed after planning. Inspect again.')
     slots = {slot: {'enabled': config['enabled'], 'changed': False}
              for slot, (_, config) in inputs.items()}
     desired = int(mode == 'enable')

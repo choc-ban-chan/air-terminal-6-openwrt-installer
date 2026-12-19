@@ -219,7 +219,9 @@ def main(args):
                     print('PASS Web rollback preserved stock NV updates made after backup',flush=True)
                     assert fixture.compare(reference,disk)==536870912
                     print('PASS web rollback: all 536870912 bytes match the expected disk retaining current NV',flush=True)
-                    client.operation('fota',dict(common,mode='enable'),env)
+                    preview = client.operation('fota',dict(common,mode='enable',preview=True),env)['plan']
+                    assert preview['changes'] == ['p26 FOTA flag', 'p39 FOTA flag']
+                    client.operation('fota',dict(common,mode='enable',plan_digest=preview['plan_digest']),env)
                     state=client.operation('inspect',common,env)
                     assert state['inspection']['state']=='stock' and state['fota']['status']=='enabled'
                     setup_backup=work/'setup-backup'

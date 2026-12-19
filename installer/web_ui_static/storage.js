@@ -258,10 +258,19 @@ function renderImpactList(target,data){
   }
 }
 
+function fotaChanges(slots){
+  const label=v=>lang==='ja'?(v?'有効':'無効'):(v?'enabled':'disabled');
+  return (lang==='ja'?'純正自動更新 ':'Stock auto-updates ')+Object.entries(slots).map(([k,v])=>
+    'Slot '+k.toUpperCase()+' '+label(v.before)+' → '+label(v.after)).join(' / ');
+}
+
 function formatPlanTech(planObj,extraLines){
   const lines=[];
   if(extraLines&&extraLines.length)lines.push(...extraLines);
   if(planObj){
+    if(planObj.fota)lines.push(fotaChanges(planObj.fota));
+    if(planObj.loader_check)lines.push(planObj.loader_check);
+    if(planObj.steps)lines.push('Steps: '+planObj.steps.join(' -> '));
     const scopeLabel=planObj.action==='setup'||planObj.action==='rollback'?'Scope (not execution order): ':'Targets: ';
     if(planObj.changes&&planObj.changes.length)lines.push(scopeLabel+planObj.changes.join(', '));
     else lines.push(scopeLabel+'(none)');

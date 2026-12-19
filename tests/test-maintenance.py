@@ -138,6 +138,28 @@ class Policy(unittest.TestCase):
             self.assertEqual(value, maintenance.digest(staged))
             self.assertEqual(staged.read_bytes(), src.read_bytes().ljust(8192, bytes(1)))
 
+    def test_fota_live_pin_and_late_change(self):
+        params = dict(listen='127.0.0.1', mode='disable', preview=True)
+        session = Mock()
+        session.call.return_value = self.sector, None
+        windows = SimpleNamespace(front=b'f', back=b'b', parts={26: dict(name='rootfs_a')})
+        info = dict(slot='b', bytes=512)
+        inputs = dict(a=(b'0', dict(enabled=0)), b=(b'1', dict(enabled=1)))
+        changed = dict(inputs, b=(b'other', dict(enabled=1)))
+        with tempfile.TemporaryDirectory() as tmp, patch('device.call_json', return_value=info), \
+                patch('device.disk_windows', return_value=windows), patch('device.device_layout', return_value=(info, windows)), \
+                patch('device.fota_inputs', side_effect=[inputs, changed, inputs, changed]):
+            op = operations.Operation('fota', params, Path(__file__).resolve().parents[1]/'installer-runtime/bin', Path(tmp))
+            plan = op.execute(session)['plan']
+            self.assertEqual(plan['changes'], ['p39 FOTA flag'])
+            self.assertEqual(plan['fota']['b'], dict(before=1, after=0, changed=True))
+            op.params.update(preview=False, plan_digest=plan['plan_digest'])
+            with self.assertRaisesRegex(ValueError, 'live plan'):
+                op.execute(session, confirmed=True)
+            with self.assertRaisesRegex(ValueError, 'FOTA configuration changed'):
+                op.execute(session, confirmed=True)
+            self.assertTrue(all(c.args[0] == 'read' for c in session.call.call_args_list))
+
     def test_setup_requires_qualified_boot_control(self):
         for action in ('setup', 'install'):
             with self.assertRaisesRegex(ValueError, 'boot-slot'):

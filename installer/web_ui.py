@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 import device
 from device_transport import Session
 from images import MIB, digest, regular
-from operations import Operation, normalized, destructive, plan, failure, setup_steps, public_result, requires_live_plan
+from operations import Operation, edits_fota, normalized, destructive, plan, failure, setup_steps, public_result, requires_live_plan
 from web_platform import Folders, detect_ipv4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -193,7 +193,10 @@ class App:
             control = inspection.get('boot_control')
             if not control or 'supported' not in control or not destructive(action, params):
                 control = None
-            return plan(action, params, control)
+            before = None
+            if edits_fota(action, params) and self.snapshot and self.snapshot.get('fota'):
+                before = {k: self.snapshot['fota']['slots'][k]['enabled'] for k in 'ab'}
+            return plan(action, params, control, fota_before=before)
 
     def confirmation(self, action, params):
         params = normalized(action, params)
@@ -201,6 +204,8 @@ class App:
             raise ApiError('This operation does not need a confirmation')
         with self.lock:
             details = self.describe(action, params)
+            if edits_fota(action, params) and not details.get('fota'):
+                raise ApiError('Inspect FOTA or review a live plan first', 409)
             if action == 'setup' and not self.snapshot:
                 raise ApiError('Check a stock device first', 409)
             if action in ('boot-slot', 'reflash', 'image-write', 'setup') and not details.get('boot_before') and not params.get('plan_digest'):
@@ -343,7 +348,8 @@ class App:
                         self.snapshot = None
                 result = public_result(operation.execute(
                     session, confirmed=job['_confirmed'], finished=finished,
-                    expected_control=job['plan'].get('boot_before')))
+                    expected_control=job['plan'].get('boot_before'),
+                    expected_fota=job['plan'].get('fota')))
                 with self.lock:
                     if params.get('preview'):
                         apply = dict(params, plan_digest=result['plan']['plan_digest'])

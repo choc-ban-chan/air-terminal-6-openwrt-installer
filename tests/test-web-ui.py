@@ -39,6 +39,8 @@ class FakeSession:
     def call(self, op, *args):
         if op == 'info':
             return b'{"slot":"b","stock":"1.01.46","kernel":"5.4.238","bytes":512}', None
+        if op == 'fota-read':
+            return b"config fota 'config'\n option enabled '1'\n", None
         if op == 'overlay-probe':
             return b'{"installed":false}', None
         assert op == 'read'
@@ -54,7 +56,8 @@ class FakeSession:
 def stock_snapshot():
     session = FakeSession(None, None, None, None)
     control = web_ui.device.boot.describe(session.call('read')[0], 'b')
-    return {'inspection': {'state': 'stock', 'boot_control': control, 'layout_kind': 'stock_43',
+    return {'fota': {'slots': {slot: {'enabled': 1} for slot in 'ab'}},
+            'inspection': {'state': 'stock', 'boot_control': control, 'layout_kind': 'stock_43',
                            'slot': 'b', 'stock': '1.01.46', 'kernel': '5.4.238'}}
 
 

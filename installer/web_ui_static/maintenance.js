@@ -170,6 +170,7 @@ function activeImageWriteTarget(){
 }
 
 function isLiveRequired(id){
+  if(id==='fota')return !fotaSnapshot();
   if(id==='selective-restore'||id==='image-write')return true;
   if(id==='loader-update'&&actState.loaderSlotAMode)return true;
   if(id==='reflash'&&actState.reflashSlotAMode)return true;
@@ -430,9 +431,9 @@ function actionImpactData(id,planObj){
   if(id==='fota'){
     const modeLbl=actState.fotaMode==='disable'?t('on'):t('off');
     const fota=fotaSnapshot();
-    const same=fota&&((actState.fotaMode==='disable'&&fota.status==='disabled')||(actState.fotaMode==='enable'&&fota.status==='enabled'));
+    const same=planObj?.fota?!planObj.changes.length:fota&&((actState.fotaMode==='disable'&&fota.status==='disabled')||(actState.fotaMode==='enable'&&fota.status==='enabled'));
     return {
-      change:same
+      change:planObj?.fota?fotaChanges(planObj.fota):same
         ? t('fota_noop_note')
         : (isJa?'純正ファームウェア（Slot A / B）の自動更新設定を「'+modeLbl+'」に変更します。':'Sets stock firmware auto-updates (Slots A & B) to "'+modeLbl+'".'),
       keep:isJa?'OpenWrt 本体・設定・p46・純正データ（p43）・純正 SquashFS 先頭領域・起動制御（p1）。':'OpenWrt OS, settings, p46, stock data (p43), stock SquashFS prefix, and boot control (p1).',
@@ -949,6 +950,9 @@ function updateActionDynamic(id){
   if(id==='boot-slot'&&planObj&&planObj.boot_before&&!planObj.misc_write){
     noopBlocked=true;noopMsg=t('slot_noop_note');
   }
+  if(id==='fota'&&planObj?.fota&&!planObj.changes.length){
+    noopBlocked=true;noopMsg=t('fota_noop_note');
+  }
   if(hasLive&&planObj&&planObj.changes&&planObj.changes.length===0&&['selective-restore','image-write'].includes(id)){
     noopBlocked=true;noopMsg=t('preview_unchanged_all');
   }
@@ -971,7 +975,7 @@ function updateActionDynamic(id){
   const previewBadge=$('act-preview-badge');
   const previewNote=$('act-preview-note');
   if(previewBtn){
-    const supportsPreview=!meta.readOnly&&id!=='fota'&&!(id==='loader-update'&&!actState.loaderDryRun);
+    const supportsPreview=!meta.readOnly&&!(id==='loader-update'&&!actState.loaderDryRun);
     const wrap=$('act-preview-wrap');
     if(wrap)wrap.hidden=!supportsPreview;
     previewBtn.disabled=busy||!ready.ok||noopBlocked;
@@ -1104,6 +1108,7 @@ async function runLoaderDryRun(){
 
 async function runFotaStatus(){
   if(busy)return;clearErr();
+  invalidateActionConfirm(false);
   try{
     await startJobUI('fota',{...connParams(),mode:'status'},null,{
       statusOnly:true,

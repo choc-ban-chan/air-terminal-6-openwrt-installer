@@ -39,14 +39,29 @@ def requires_live_plan(action, params):
         action in ('image-write', 'selective-restore') or 'recovery_backup' in params)
 
 
-def plan(action, params, control=None, checked=False, evidence=None, statuses=None):
+def edits_fota(action, params):
+    return ((action == 'fota' and params['mode'] != 'status') or
+            (action == 'setup' and params.get('prevent_updates')))
+
+
+def plan(action, params, control=None, checked=False, evidence=None, statuses=None, fota_before=None):
     """Describe potential writes offline and exact BCAB effects when inspected."""
     slot = 'b' if action == 'setup' else params.get('slot') if action == 'boot-slot' else None
     changes = list(WRITES[action])
     if action in ('setup', 'install') and (params.get('p45_sectors') is not None or params.get('p43_sectors') is None):
         changes.append('p46')
-    if action == 'setup' and params.get('prevent_updates'):
-        changes.extend(WRITES['fota'])
+    fota = {}
+    if edits_fota(action, params):
+        if action == 'setup':
+            changes.extend(WRITES['fota'])
+        if fota_before is not None:
+            changes.remove(WRITES['fota'][0])
+            desired = int(action == 'fota' and params['mode'] == 'enable')
+            for name, part in (('a', 'p26'), ('b', 'p39')):
+                before = fota_before[name]
+                fota[name] = dict(before=before, after=desired, changed=before != desired)
+                if before != desired:
+                    changes.append(part + ' FOTA flag')
     if action == 'loader-update' and params.get('dry_run'):
         changes = []
     if action == 'fota' and params['mode'] == 'status':
@@ -120,6 +135,16 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
                   power_warning=bool(changes), erases=erases, warnings=warnings,
                   verification=verification, reboot_required='required' if changes else 'none',
                   selected_slot=slot, **impact)
+    if fota:
+        result['fota'] = fota
+    if action == 'fota':
+        result['reboot_required'] = 'none'
+    if action == 'setup':
+        result['steps'] = setup_steps(params)
+    if action == 'rollback':
+        result['steps'] = ['restore A flag if needed', 'restore B overlay', 'restore GPT if needed', 'restore p43']
+    if action == 'loader-update' and not params.get('dry_run'):
+        result['loader_check'] = 'Use dry_run to compare kits. Execution rechecks both hashes.'
     # Keep private paths and device hashes out of public plan data.
     bound = {k: v for k, v in params.items() if k not in ('preview', 'plan_digest')}
     payload = json.dumps([bound, result, evidence], sort_keys=True, separators=(',', ':'))
@@ -356,7 +381,7 @@ class Operation:
             raise ValueError('Stock backup not qualified. Keep the snapshot and the original pre-install backup.')
         finished('backup')
         if self.params['prevent_updates']:
-            device.device_fota(session, 'disable')
+            device.device_fota(session, 'disable', self.fota_review)
             finished('fota')
             backup.recheck(self.backup, saved)
         self.saved = saved, original
@@ -366,7 +391,7 @@ class Operation:
         finished('slot')
         return result
 
-    def execute(self, session, confirmed=False, finished=lambda step: None, review=None, expected_control=None):
+    def execute(self, session, confirmed=False, finished=lambda step: None, review=None, expected_control=None, expected_fota=None):
         action, p = self.action, self.params
         if not plan(action, p)['confirmation_required']:
             return self.dispatch(session, finished)
@@ -398,7 +423,14 @@ class Operation:
                 evidence.append(self.recovery[0]['files'])
         statuses = {f'p{n}': 'unchanged' if self.reviewed[n] == expected else 'replace'
                     for n, (_, expected) in self.inputs.items()}
-        details = plan(action, p, self.control, True, evidence, statuses)
+        before = None
+        if edits_fota(action, p):
+            self.fota_review = device.fota_inputs(session)
+            before = {k: config['enabled'] for k, (_, config) in self.fota_review.items()}
+            if expected_fota and any(before[k] != expected_fota[k]['before'] for k in 'ab'):
+                raise ValueError('FOTA state changed since confirmation. Inspect again.')
+            evidence.append({k: hashlib.sha256(data).hexdigest() for k, (data, _) in self.fota_review.items()})
+        details = plan(action, p, self.control, True, evidence, statuses, before)
         session.event({'plan': details})
         if p.get('preview'):
             return {'plan': details, 'device_checked': True}
@@ -464,5 +496,5 @@ class Operation:
         if action == 'boot-slot':
             return device.device_boot_slot(session, p['slot'], self.control)
         if action == 'fota':
-            return device.device_fota(session, p['mode'])
+            return device.device_fota(session, p['mode'], getattr(self, 'fota_review', None))
         raise ValueError('Unknown operation')
