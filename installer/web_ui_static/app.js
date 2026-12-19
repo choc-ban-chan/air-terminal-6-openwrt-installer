@@ -97,6 +97,7 @@ function translate(){
     if(b)b.setAttribute('aria-pressed',String(l===lang));
   }
   document.querySelectorAll('[data-i18n]').forEach(node=>{
+    if(node.id==='drop-label'&&image)return;
     if(I18N[lang][node.dataset.i18n])node.textContent=t(node.dataset.i18n);
   });
   if($('backup'))$('backup').placeholder=t('backup_placeholder');
@@ -188,15 +189,11 @@ $('backup').oninput=()=>{
   wizBackupPlanTimer=setTimeout(refreshWizBackupWarnings,250);
 };
 $('address').onchange=()=>{$('manual-ip-wrap').hidden=$('address').value!=='manual';syncButtons()};
-$('trusted').oninput=renderHash;
+$('trusted').oninput=()=>{invalidateSetupReview();renderHash()};
 $('btn-check-local-image').onclick=checkLocalOpenwrtImage;
 $('stock-size').oninput=renderStorage;
 $('kernel-size').oninput=renderStorage;
 document.querySelectorAll('[name=layout]').forEach(el=>el.onchange=renderStorage);
-$('file').onchange=()=>chooseFile($('file').files[0]);
-$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};
-$('drop').ondragleave=()=>$('drop').classList.remove('drag');
-$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');chooseFile(e.dataTransfer.files[0])};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('bootstrap').value);$('copy').textContent=t('copied')}catch{$('bootstrap').select()}};
 $('browse').onclick=()=>openFolders('backup','new','pre-install-stock',()=>{refreshWizBackupWarnings()});
 $('folder-root').onchange=()=>browse($('folder-root').value);

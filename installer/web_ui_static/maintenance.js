@@ -79,6 +79,7 @@ const actState={
   planError:'',
   pendingConfirm:null,
   confirmTimer:null,
+  confirmReq:0,
   planReq:0
 };
 
@@ -87,6 +88,7 @@ function clearConfirmTimer(){
 }
 
 function invalidateActionConfirm(keepLive){
+  actState.confirmReq++;
   clearConfirmTimer();
   actState.pendingConfirm=null;
   if(!keepLive){
@@ -448,11 +450,9 @@ async function fetchActionPlan(id){
   const req=++actState.planReq;
   actState.planError='';
   const ready=checkActionReadyForPlan(id);
-  if(!ready.ok){
-    actState.staticPlan=null;
-    updateActionDynamic(id);
-    return;
-  }
+  actState.staticPlan=null;
+  updateActionDynamic(id);
+  if(!ready.ok)return;
   const params=buildActionParams(id,false);
   try{
     const res=await api('plan',{action:id,params});
@@ -479,77 +479,12 @@ function buildFolderField(labelText,value,modeKind,prefix,onChange,hintText){
   );
 }
 
-function buildOpenwrtImagePicker(stateObj,onUpdate){
-  const dropLabel=el('p',{textContent:stateObj.info?(stateObj.info.name||'sysupgrade.bin')+' ('+size(stateObj.info.bytes)+')':t('drop')});
+function buildImagePicker(target,entry,onUpdate){
+  const stock=target!=='openwrt';
+  const prompt=stock?t('iw_part_file')+' '+target:t('drop');
+  const dropLabel=el('p',{textContent:entry.info?(entry.info.name||(stock?target+'.bin':'sysupgrade.bin'))+' ('+size(entry.info.bytes)+')':prompt});
   const prog=el('progress',{max:100,hidden:true});
-  const hashSpan=el('span',{className:'hash-val'+(stateObj.info?'':' empty'),textContent:stateObj.info?stateObj.info.sha256:t('hash_wait')});
-  const badge=el('span',{className:'badge',hidden:true});
-  const syncLocalHash=()=>{
-    hashSpan.textContent=stateObj.info?stateObj.info.sha256:t('hash_wait');
-    hashSpan.className='hash-val'+(stateObj.info?'':' empty');
-    const ent=String(stateObj.trusted||'').trim().toLowerCase();
-    if(!stateObj.info||!ent){badge.hidden=true;return}
-    badge.hidden=false;
-    const ok=verified(stateObj.info,ent);
-    badge.textContent=t(ok?'hash_match':'hash_mismatch');
-    badge.className='badge '+(ok?'ok':'err');
-  };
-  const fileIn=el('input',{type:'file',accept:'.bin,application/octet-stream',onchange:async e=>{
-    const f=e.target.files[0];if(!f||busy)return;
-    clearErr();prog.hidden=false;prog.value=0;
-    try{
-      const res=await uploadBinary(f,'openwrt',pct=>{prog.value=pct});
-      stateObj.info=res;stateObj.path='';
-      dropLabel.textContent=(f.name||res.name)+' ('+size(res.bytes)+')';
-      syncLocalHash();
-      onUpdate();
-    }catch(err){showErr(err)}finally{prog.hidden=true}
-  }});
-  const drop=el('div',{className:'drop',ondragover:e=>{e.preventDefault();drop.classList.add('drag')},ondragleave:()=>drop.classList.remove('drag'),ondrop:e=>{
-    e.preventDefault();drop.classList.remove('drag');
-    const f=e.dataTransfer.files[0];
-    if(f){const dt=new DataTransfer();dt.items.add(f);fileIn.files=dt.files;fileIn.onchange({target:fileIn})}
-  }},dropLabel,el('strong',{textContent:t('choose_file')}),fileIn);
-
-  const pathIn=el('input',{type:'text',value:stateObj.path||'',autocomplete:'off',spellcheck:false,oninput:e=>{stateObj.path=e.target.value}});
-  const pathBtn=el('button',{type:'button',textContent:t('check_path'),onclick:async()=>{
-    const p=pathIn.value.trim();if(!p||busy)return;clearErr();
-    try{
-      const res=await api('image',{image:p,target:'openwrt'});
-      stateObj.info=res;stateObj.path=p;
-      dropLabel.textContent=(res.name||p)+' ('+size(res.bytes)+')';
-      syncLocalHash();
-      onUpdate();
-    }catch(err){showErr(err)}
-  }});
-
-  const trustedIn=el('input',{type:'text',value:stateObj.trusted||'',maxlength:64,spellcheck:false,autocomplete:'off',placeholder:t('trusted_placeholder'),oninput:e=>{
-    stateObj.trusted=e.target.value;syncLocalHash();onUpdate();
-  }});
-  syncLocalHash();
-
-  return el('div',{className:'stack-fields'},
-    drop,prog,
-    el('div',{className:'field'},
-      el('label',{textContent:t('or_local_path')}),
-      el('div',{className:'inline'},pathIn,pathBtn)
-    ),
-    el('div',{className:'field'},
-      el('label',{textContent:t('computed')}),
-      el('div',{className:'hash-row'},hashSpan,badge)
-    ),
-    el('div',{className:'field'},
-      el('label',{textContent:t('trusted')}),
-      trustedIn
-    )
-  );
-}
-
-function buildStockPartUploader(part,onUpdate){
-  const entry=actState.iwParts[part];
-  const dropLabel=el('p',{textContent:entry.info?(entry.info.name||part+'.bin')+' ('+size(entry.info.bytes)+')':(t('iw_part_file')+' '+part)});
-  const prog=el('progress',{max:100,hidden:true});
-  const hashSpan=el('span',{className:'hash-val'+(entry.info?'':' empty'),textContent:entry.info?entry.info.sha256:t('hash_wait')});
+  const hashSpan=el('span');
   const badge=el('span',{className:'badge',hidden:true});
   const syncPartHash=()=>{
     hashSpan.textContent=entry.info?entry.info.sha256:t('hash_wait');
@@ -561,42 +496,25 @@ function buildStockPartUploader(part,onUpdate){
     badge.textContent=t(ok?'hash_match':'hash_mismatch');
     badge.className='badge '+(ok?'ok':'err');
   };
-  const fileIn=el('input',{type:'file',accept:'.bin,.img,application/octet-stream',onchange:async e=>{
-    const f=e.target.files[0];if(!f||busy)return;
-    clearErr();prog.hidden=false;prog.value=0;
-    try{
-      const res=await uploadBinary(f,part,pct=>{prog.value=pct});
-      entry.info=res;entry.path='';
-      dropLabel.textContent=(f.name||res.name)+' ('+size(res.bytes)+')';
-      syncPartHash();
-      onUpdate();
-    }catch(err){showErr(err)}finally{prog.hidden=true}
-  }});
-  const drop=el('div',{className:'drop',ondragover:e=>{e.preventDefault();drop.classList.add('drag')},ondragleave:()=>drop.classList.remove('drag'),ondrop:e=>{
-    e.preventDefault();drop.classList.remove('drag');
-    const f=e.dataTransfer.files[0];
-    if(f){const dt=new DataTransfer();dt.items.add(f);fileIn.files=dt.files;fileIn.onchange({target:fileIn})}
-  }},dropLabel,el('strong',{textContent:t('choose_file')}),fileIn);
-
-  const pathIn=el('input',{type:'text',value:entry.path||'',autocomplete:'off',spellcheck:false,oninput:e=>{entry.path=e.target.value}});
-  const pathBtn=el('button',{type:'button',textContent:t('check_path'),onclick:async()=>{
-    const p=pathIn.value.trim();if(!p||busy)return;clearErr();
-    try{
-      const res=await api('image',{image:p,target:part});
-      entry.info=res;entry.path=p;
-      dropLabel.textContent=(res.name||p)+' ('+size(res.bytes)+')';
-      syncPartHash();
-      onUpdate();
-    }catch(err){showErr(err)}
-  }});
+  const fileIn=el('input',{type:'file',accept:stock?'.bin,.img,application/octet-stream':'.bin,application/octet-stream'});
+  const drop=el('div',{className:'drop'},dropLabel,el('strong',{textContent:t('choose_file')}),fileIn);
+  const pathIn=el('input',{type:'text',value:entry.path||'',autocomplete:'off',spellcheck:false});
+  const check=bindImageInput(target,fileIn,pathIn,drop,prog,(info,path,name)=>{
+    entry.info=info;
+    entry.path=path;
+    dropLabel.textContent=info?name+' ('+size(info.bytes)+')':prompt;
+    syncPartHash();
+    onUpdate();
+  });
+  const pathBtn=el('button',{type:'button',textContent:t('check_path'),onclick:()=>check()});
 
   const trustedIn=el('input',{type:'text',value:entry.trusted||'',maxlength:64,spellcheck:false,autocomplete:'off',placeholder:t('trusted_placeholder'),oninput:e=>{
     entry.trusted=e.target.value;syncPartHash();onUpdate();
   }});
   syncPartHash();
 
-  return el('div',{className:'part-upload-card'},
-    el('div',{className:'part-upload-title',textContent:t('iw_part_file')+' '+part}),
+  return el('div',{className:stock?'part-upload-card':'stack-fields'},
+    stock?el('div',{className:'part-upload-title',textContent:prompt}):null,
     drop,prog,
     el('div',{className:'field'},
       el('label',{textContent:t('or_local_path')}),
@@ -607,15 +525,22 @@ function buildStockPartUploader(part,onUpdate){
       el('div',{className:'hash-row'},hashSpan,badge)
     ),
     el('div',{className:'field'},
-      el('label',{textContent:t('iw_expected_sha')}),
+      el('label',{textContent:t(stock?'iw_expected_sha':'trusted')}),
       trustedIn
     )
   );
 }
 
+function buildStockPartUploader(part,onUpdate){
+  return buildImagePicker(part,actState.iwParts[part],onUpdate);
+}
+
 function buildActionSetupControls(id){
   const wrap=el('div',{className:'stack-fields'});
-  const onEdit=()=>{invalidateActionConfirm(false);fetchActionPlan(id)};
+  const onEdit=()=>{
+    invalidateActionConfirm(false);
+    fetchActionPlan(id);
+  };
   const st=inspection(),bc=st?.boot_control,fota=fotaSnapshot();
 
   if(id==='backup'){
@@ -719,7 +644,7 @@ function buildActionSetupControls(id){
       get trusted(){return actState.reflashTrusted},
       set trusted(v){actState.reflashTrusted=v}
     };
-    wrap.append(buildOpenwrtImagePicker(refProxy,onEdit));
+    wrap.append(buildImagePicker('openwrt',refProxy,onEdit));
     wrap.append(el('label',{className:'check-line'},
       el('input',{type:'checkbox',checked:actState.reflashSlotAMode,onchange:e=>{actState.reflashSlotAMode=e.target.checked;invalidateActionConfirm(false);renderActionView()}}),
       el('span',{className:'check-body',textContent:t('slot_a_repair_toggle')})
@@ -773,7 +698,7 @@ function buildActionSetupControls(id){
         get trusted(){return actState.iwOpenwrtTrusted},
         set trusted(v){actState.iwOpenwrtTrusted=v}
       };
-      wrap.append(buildOpenwrtImagePicker(owProxy,onEdit));
+      wrap.append(buildImagePicker('openwrt',owProxy,onEdit));
       wrap.append(el('label',{className:'check-line'},
         el('input',{type:'checkbox',checked:actState.iwOpenwrtAck,onchange:e=>{actState.iwOpenwrtAck=e.target.checked;onEdit()}}),
         el('span',{className:'check-body',textContent:t('iw_openwrt_ack')})
@@ -836,30 +761,29 @@ function buildActionSetupControls(id){
 }
 
 function computeActionVerification(id,planObj){
-  if(planObj&&planObj.verification&&planObj.verification.sha256==='verified'){
-    return planObj.verification;
-  }
+  let entries,raw=false;
   if(id==='reflash'){
-    if(!actState.reflashImage)return {sha256:'pending',format:'pending',signature:'not_checked'};
-    const ent=actState.reflashTrusted.trim().toLowerCase();
-    const sha=!ent?'computed_only':verified(actState.reflashImage,ent)?'matched_local':'mismatch';
-    return {sha256:sha,format:actState.reflashImage.verification?.format||'verified',signature:'not_checked'};
-  }
-  if(id==='image-write'){
+    entries=[{info:actState.reflashImage,trusted:actState.reflashTrusted}];
+  }else if(id==='image-write'){
     const wt=activeImageWriteTarget();
-    if(wt.id==='openwrt'){
-      if(!actState.iwOpenwrtImage)return {sha256:'pending',format:'pending',signature:'not_checked'};
-      const ent=actState.iwOpenwrtTrusted.trim().toLowerCase();
-      const sha=!ent?'computed_only':verified(actState.iwOpenwrtImage,ent)?'matched_local':'mismatch';
-      return {sha256:sha,format:actState.iwOpenwrtImage.verification?.format||'verified',signature:'not_checked'};
-    }
-    const entries=wt.parts.map(p=>actState.iwParts[p]);
-    if(entries.some(e=>!e||!e.info))return {sha256:'pending',format:'pending',signature:'not_checked'};
-    if(entries.some(e=>!verified(e.info,e.trusted)))return {sha256:'mismatch',format:'raw_size_only',signature:'not_checked'};
-    const anyTrusted=entries.some(e=>e.trusted.trim());
-    return {sha256:anyTrusted?'matched_local':'computed_only',format:'raw_size_only',signature:'not_checked'};
+    raw=wt.id!=='openwrt';
+    entries=raw?wt.parts.map(p=>actState.iwParts[p])
+      :[{info:actState.iwOpenwrtImage,trusted:actState.iwOpenwrtTrusted}];
+  }else return null;
+
+  // The plan also verifies hashes computed locally without an expected value.
+  const result={sha256:'pending',format:'pending',signature:'not_checked'};
+  if(entries.some(e=>!e?.info))return result;
+  result.format=raw?'raw_size_only':entries[0].info.verification?.format||'verified';
+  const expected=entries.filter(e=>e.trusted.trim());
+  if(expected.some(e=>!verified(e.info,e.trusted)))result.sha256='mismatch';
+  else if(!expected.length)result.sha256='computed_only';
+  else result.sha256=expected.length===entries.length?'matched_local':'partially_matched';
+  if(planObj?.verification?.sha256==='verified'){
+    result.inputRechecked=true;
+    if(planObj.verification.format==='verified')result.format='verified';
   }
-  return null;
+  return result;
 }
 
 function updateActionDynamic(id){
@@ -875,17 +799,17 @@ function updateActionDynamic(id){
   if(id==='image-write'){
     const wt=activeImageWriteTarget();
     if(wt.id==='openwrt'&&actState.iwOpenwrtImage){
-      extraTech.push('OpenWrt image: '+(actState.iwOpenwrtImage.name||'sysupgrade.bin')+' | SHA-256: '+effectiveSha256(actState.iwOpenwrtImage,actState.iwOpenwrtTrusted));
+      extraTech.push('OpenWrt image: '+(actState.iwOpenwrtImage.name||'sysupgrade.bin')+' | SHA-256: '+actState.iwOpenwrtImage.sha256);
     }else{
       for(const part of wt.parts){
         const entry=actState.iwParts[part];
         if(entry&&entry.info){
-          extraTech.push(part+': '+(entry.info.name||part+'.bin')+' | Expected SHA-256: '+effectiveSha256(entry.info,entry.trusted));
+          extraTech.push(part+': '+(entry.info.name||part+'.bin')+' | '+t(entry.trusted.trim()?'verify_sha_lbl':'computed')+': '+effectiveSha256(entry.info,entry.trusted));
         }
       }
     }
   }else if(id==='reflash'&&actState.reflashImage){
-    extraTech.push('OpenWrt image: '+(actState.reflashImage.name||'sysupgrade.bin')+' | SHA-256: '+effectiveSha256(actState.reflashImage,actState.reflashTrusted));
+    extraTech.push('OpenWrt image: '+(actState.reflashImage.name||'sysupgrade.bin')+' | SHA-256: '+actState.reflashImage.sha256);
   }
   const tech=$('act-tech');
   if(tech)tech.textContent=formatPlanTech(planObj,extraTech);
@@ -993,7 +917,8 @@ function updateActionDynamic(id){
   }
 
   // Confirmation checkbox & Run button
-  const canConfirm=ready.ok&&!noopBlocked&&!errMsg&&(!needLive||hasLive);
+  const imageAction=id==='image-write'||id==='reflash';
+  const canConfirm=ready.ok&&(!imageAction||!!planObj)&&!noopBlocked&&!errMsg&&(!needLive||hasLive);
   const chk=$('act-check');
   if(chk){
     chk.disabled=busy||!canConfirm;
@@ -1011,7 +936,7 @@ function updateActionDynamic(id){
 
 async function handleActionAckToggle(id){
   const chk=$('act-check');
-  if(!chk)return;
+  if(!chk||chk.disabled||busy||!checkActionReadyForPlan(id).ok)return;
   const meta=ACTION_META[id];
   if(!chk.checked){
     invalidateActionConfirm(true);
@@ -1025,10 +950,12 @@ async function handleActionAckToggle(id){
   clearErr();
   const params=buildActionParams(id,false);
   const pKey=paramsKeyFor(id,params);
+  const req=++actState.confirmReq;
   const displayedDigest=currentActionPlan(id)?.plan_digest||'';
   chk.disabled=true;
   try{
     const review=await api('confirm',{action:id,params});
+    if(req!==actState.confirmReq)return;
     if(displayedDigest&&review.plan&&review.plan.plan_digest&&review.plan.plan_digest!==displayedDigest){
       actState.staticPlan=review.plan;
       invalidateActionConfirm(true);
@@ -1055,24 +982,27 @@ async function handleActionAckToggle(id){
       }
     },1000);
   }catch(e){
+    if(req!==actState.confirmReq)return;
     invalidateActionConfirm(e&&e.status!==409);
     chk.checked=false;
     showErr(e);
-  }finally{
-    chk.disabled=false;
     updateActionDynamic(id);
+  }finally{
+    if(req===actState.confirmReq)updateActionDynamic(id);
   }
 }
 
 async function runActionLivePreview(id){
-  if(busy)return;clearErr();
+  if(busy||!checkActionReadyForPlan(id).ok)return;clearErr();
   invalidateActionConfirm(false);
+  const revision=actState.confirmReq;
   const params=buildActionParams(id,true);
   const pKey=paramsKeyFor(id,params);
   try{
     await startJobUI(id,params,null,{
       preview:true,
       onComplete:job=>{
+        if(revision!==actState.confirmReq)return;
         if(job.result&&job.result.plan){
           actState.livePlan=job.result.plan;
           actState.livePlanKey=pKey;
@@ -1119,7 +1049,7 @@ async function runFotaStatus(){
 }
 
 async function executeAction(id){
-  if(busy)return;clearErr();
+  if(busy||!checkActionReadyForPlan(id).ok)return;clearErr();
   const meta=ACTION_META[id];
   try{
     const params=buildActionParams(id,false);

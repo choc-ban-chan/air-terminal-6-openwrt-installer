@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const source = JSON.parse(fs.readFileSync(0, 'utf8'));
 const api = source.slice(source.indexOf('class FetchError'), source.indexOf('function showErr'));
-const poll = source.slice(source.indexOf('async function poll('), source.indexOf('async function chooseFile('));
+const poll = source.slice(source.indexOf('async function poll('), source.indexOf('function bindImageInput('));
 const unload = source.split('\n').find(line => line.startsWith("window.addEventListener('beforeunload'"));
 
 async function scenario(responses, expectedError) {

@@ -881,7 +881,165 @@ async function testCodexReviewHardening() {
   console.log('PASS Codex review hardening: stale inspect invalidation, B retry 2 gate, custom layout, all-unchanged p39 handling, 4-step skipped FOTA, and write_uncertain context');
 }
 
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+async function testImageReplacement() {
+  for (const target of ['setup', 'reflash', 'openwrt', 'p25', 'p26', 'p38', 'p39']) {
+    const wizard = target === 'setup';
+    const action = target === 'reflash' ? target : 'image-write';
+    const { context, doc } = createHarness(async () => ({ body: {} }));
+    await flush();
+    const run = s => vm.runInContext(s, context);
+    const state = run('actState');
+    const info = name => ({ image: name, name, bytes: 4096, sha256: 'a'.repeat(64) });
+    const slow = deferred(), upload = deferred(), confirm = deferred(), plan = deferred();
+    const submissions = [];
+    context.api = async (kind, params) => {
+      if (kind === 'plan') return params.params.image === 'A.bin' ? plan.promise : {};
+      if (kind === 'confirm') {
+        submissions.push(params.params);
+        return submissions.length === 1 ? confirm.promise : { confirmation: 'new', plan: {} };
+      }
+      assert.equal(kind, 'image');
+      if (params.image === 'B.bin') throw Error('Invalid B');
+      if (params.image === 'slow.bin') return slow.promise;
+      return info(params.image);
+    };
+    context.uploadBinary = async file => {
+      if (file.name === 'B.bin') throw Error('Invalid upload');
+      return file.name === 'slow.bin' ? upload.promise : info(file.name);
+    };
+    run("$('address').value='127.0.0.1'; document.querySelectorAll('[name=layout]')[0].checked=true");
+    state.iwTarget = target;
+    state.iwBackup = 'saved';
+    state.iwOpenwrtAck = true;
+    if (wizard) run("mode='install';step=6");
+    else run("activeAction='" + action + "'; renderActionView()");
+    const mount = doc.getElementById(wizard ? 'image-widget' : 'act-mount');
+    const drop = mount.querySelector('.drop');
+    const file = drop.querySelector('input');
+    const fields = mount.querySelectorAll('input');
+    const path = wizard ? doc.getElementById('image-local-path') : fields[fields.indexOf(file) + 1];
+    const check = wizard ? doc.getElementById('btn-check-local-image') : drop.parentNode.querySelector('button');
+    const edit = value => { path.value = value; path.oninput({ target: path }); };
+    const selected = params => params.image || params.images?.[target]?.image;
+    const current = () => {
+      if (wizard) return run('verified() ? buildSetupParams().image : undefined');
+      return selected(context.buildActionParams(action, false));
+    };
+    const blocked = () => {
+      assert.equal(current(), undefined, target);
+      if (wizard) {
+        assert.throws(() => context.buildSetupParams());
+        assert.ok(doc.getElementById('btn-img-next').disabled);
+      } else {
+        assert.ok(!context.checkActionReadyForPlan(action).ok);
+        assert.ok(doc.getElementById('act-run').disabled && doc.getElementById('act-preview-btn').disabled);
+        assert.ok(!state.pendingConfirm && !state.livePlan && !state.staticPlan);
+      }
+    };
+    const acknowledge = () => {
+      if (wizard) return context.runWizardSetup();
+      state.livePlan = { changes: ['test'], plan_digest: 'current' };
+      state.livePlanKey = context.paramsKeyFor(action, context.buildActionParams(action, false));
+      context.updateActionDynamic(action);
+      const chk = doc.getElementById('act-check');
+      assert.equal(chk.disabled, false);
+      chk.checked = true;
+      return context.handleActionAckToggle(action);
+    };
+    edit('A.bin'); await check.onclick();
+    assert.equal(current(), 'A.bin');
+    const oldConfirm = acknowledge();
+    edit('B.bin'); blocked();
+    const failed = check.onclick(); blocked(); await failed; blocked();
+    confirm.resolve({ confirmation: 'old', plan: {} });
+    plan.resolve({ changes: ['old'] });
+    await oldConfirm; await flush(); blocked();
+    assert.equal(doc.getElementById('confirm').open, false);
+    edit('slow.bin'); const oldPath = check.onclick();
+    edit('C.bin'); await check.onclick();
+    slow.resolve(info('slow.bin')); await oldPath;
+    assert.equal(current(), 'C.bin');
+    file.files = [{ name: 'B.bin' }];
+    await file.onchange({ target: file }); blocked();
+    edit('C.bin'); await check.onclick();
+    file.files = [{ name: 'slow.bin' }];
+    const oldUpload = file.onchange({ target: file }); blocked();
+    assert.equal(path.value, '');
+    const dropped = drop.ondrop({ preventDefault() {}, dataTransfer: { files: [{ name: 'D.bin' }] } });
+    blocked(); await dropped;
+    upload.reject(Error('obsolete upload')); await oldUpload;
+    assert.ok(doc.getElementById('alert').hidden);
+    assert.equal(current(), 'D.bin');
+    const fresh = acknowledge(); await flush();
+    assert.deepEqual(submissions.map(selected), ['A.bin', 'D.bin']);
+    if (wizard) assert.ok(doc.getElementById('confirm').open);
+    else assert.equal(state.pendingConfirm.token, 'new');
+    edit(''); await fresh; blocked();
+    assert.equal(doc.getElementById('confirm').open, false);
+  }
+  console.log('PASS Image edits, failures, late responses, uploads, drops and fresh confirmation across all seven pickers');
+}
+
+async function testExpectedHashes() {
+  const { context, doc } = createHarness(async () => ({ body: {} }));
+  await flush();
+  const run = s => vm.runInContext(s, context);
+  const state = run('actState');
+  run("$('address').value='127.0.0.1'");
+  state.iwBackup = 'saved';
+  state.iwOpenwrtAck = true;
+  const live = { verification: { sha256: 'verified', format: 'verified', signature: 'not_checked' } };
+  const box = doc.createElement('div');
+  const hash = 'a'.repeat(64), other = 'b'.repeat(64);
+  for (const target of ['slot-a', 'slot-b', 'p25', 'p26', 'p38', 'p39', 'openwrt', 'reflash']) {
+    state.iwTarget = target;
+    const action = target === 'reflash' ? 'reflash' : 'image-write';
+    const entries = context.activeImageWriteTarget().parts.map(p => state.iwParts[p]);
+    const cases = [
+      ['', '', 'computed_only'],
+      [hash, '', entries.length === 2 ? 'partially_matched' : 'matched_local'],
+      [other, '', 'mismatch'],
+    ];
+    if (entries.length === 2) {
+      cases.push(['', other, 'partially_matched'], [hash, other, 'matched_local'],
+                 [other, other, 'mismatch'], [hash, hash, 'mismatch']);
+    }
+    for (const [first, second, status] of cases) {
+      state.reflashImage = state.iwOpenwrtImage = { sha256: hash };
+      state.reflashTrusted = state.iwOpenwrtTrusted = first;
+      entries.forEach((entry, i) => {
+        entry.info = { sha256: i ? other : hash };
+        entry.trusted = i ? second : first;
+      });
+      assert.equal(context.checkActionReadyForPlan(action).ok, status !== 'mismatch');
+      for (const plan of [null, live]) {
+        const result = context.computeActionVerification(action, plan);
+        assert.equal(result.sha256, status, target);
+        assert.equal(result.signature, 'not_checked');
+        for (const language of ['ja', 'en']) {
+          run("lang='" + language + "'");
+          context.renderVerifyBox(box, result);
+          const labels = text[language];
+          assert.ok(box.textContent.includes(labels['verify_' + status]));
+          assert.equal(box.textContent.includes(labels.verify_matched_local), status === 'matched_local');
+          assert.equal(box.textContent.includes(labels.verify_rechecked), !!plan);
+          assert.ok(box.textContent.includes(labels.verify_sig_not_checked));
+        }
+      }
+    }
+  }
+  console.log('PASS JA/EN expected hashes before and after live checks for both slots, both partial cases, single images and mismatches');
+}
+
 async function main() {
+  await testExpectedHashes();
+  await testImageReplacement();
   await testHomeAndBilingualAndWarnings();
   await testBcabSevenStatesAndZeroBasedRetry();
   await testMaintenanceEightActionsAndLivePreviewFlow();

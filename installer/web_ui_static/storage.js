@@ -212,6 +212,7 @@ function renderVerifyBox(target,ver){
   const v=ver||{sha256:'pending',format:'pending',signature:'not_checked'};
   const shaMap={
     verified:[t('verify_verified'),'v-ok'],
+    partially_matched:[t('verify_partially_matched'),''],
     matched_local:[t('verify_matched_local'),'v-ok'],
     computed_only:[t('verify_computed_only'),''],
     mismatch:[t('verify_mismatch'),'v-err'],
@@ -231,6 +232,7 @@ function renderVerifyBox(target,ver){
     el('div',{className:'verify-title',textContent:t('verify_box_title')}),
     el('dl',{className:'verify-list'},
       el('div',{className:'verify-row'},el('dt',{textContent:t('verify_sha_lbl')}),el('dd',{className:sRow[1],textContent:sRow[0]})),
+      v.inputRechecked?el('div',{className:'verify-row'},el('dt',{textContent:t('verify_input_lbl')}),el('dd',{textContent:t('verify_rechecked')})):null,
       el('div',{className:'verify-row'},el('dt',{textContent:t('verify_fmt_lbl')}),el('dd',{className:fRow[1],textContent:fRow[0]})),
       el('div',{className:'verify-row'},el('dt',{textContent:t('verify_sig_lbl')}),el('dd',{className:'v-unv',textContent:t('verify_sig_not_checked')}))
     )
@@ -282,7 +284,7 @@ function formatPlanTech(planObj,extraLines){
     }
     if(planObj.misc_write)lines.push('BCAB write: '+planObj.misc_write.partition+' +'+planObj.misc_write.offset+' ('+planObj.misc_write.bytes+' B, '+planObj.misc_write.reason+')');
     if(planObj.verification){
-      lines.push('Verification: sha256='+planObj.verification.sha256+', format='+planObj.verification.format+', signature='+planObj.verification.signature);
+      lines.push('Verification: input_sha256='+planObj.verification.sha256+', format='+planObj.verification.format+', signature='+planObj.verification.signature);
     }
     if(planObj.plan_digest)lines.push('Plan digest: '+planObj.plan_digest.slice(0,16)+'...');
   }

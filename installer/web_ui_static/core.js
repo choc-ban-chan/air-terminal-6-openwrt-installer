@@ -267,15 +267,48 @@ async function poll(id,action,opts){
   }catch(e){$('reconnecting').hidden=true;$('run-cancel-wrap').hidden=true;busy=false;renderView();showErr(e)}
 }
 
-async function chooseFile(file){
-  if(!file||busy)return;clearErr();image=null;renderHash();
-  $('upload-progress').hidden=false;$('upload-progress').value=0;
-  try{
-    const res=await uploadBinary(file,'openwrt',pct=>{$('upload-progress').value=pct});
-    image=res;$('drop-label').textContent=file.name;$('hash').textContent=res.sha256;
-    if($('image-local-path'))$('image-local-path').value='';
-    renderHash();renderStorage();
-  }catch(e){showErr(e)}finally{$('upload-progress').hidden=true}
+// A path edit, even before Check is pressed, supersedes every earlier request
+// for this picker. Boot and rootfs can be checked independently.
+function bindImageInput(target,fileIn,pathIn,drop,progress,onChange){
+  let revision=0;
+  function invalidate(path){
+    revision++;
+    clearErr();
+    progress.hidden=true;
+    fileIn.value='';
+    pathIn.value=path;
+    onChange(null,path);
+  }
+  async function check(file){
+    if(busy)return;
+    const path=file?'':pathIn.value.trim();
+    invalidate(path);
+    if(!file&&!path)return;
+    const request=revision;
+    const current=()=>request===revision&&fileIn.isConnected!==false;
+    progress.hidden=!file;
+    progress.value=0;
+    try{
+      const info=file
+        ?await uploadBinary(file,target,pct=>{if(current())progress.value=pct})
+        :await api('image',{image:path,target});
+      if(current())onChange(info,path,file?.name||info.name||path);
+    }catch(err){
+      if(current())showErr(err);
+    }finally{
+      if(current())progress.hidden=true;
+    }
+  }
+  pathIn.oninput=()=>invalidate(pathIn.value);
+  fileIn.onchange=()=>{const file=fileIn.files[0];if(file)return check(file)};
+  drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};
+  drop.ondragleave=()=>drop.classList.remove('drag');
+  drop.ondrop=e=>{
+    e.preventDefault();drop.classList.remove('drag');
+    const file=e.dataTransfer.files[0];
+    if(file)return check(file);
+  };
+  return check;
 }
 
 function uploadBinary(file,target,onProgress){

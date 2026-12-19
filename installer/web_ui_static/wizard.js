@@ -90,17 +90,24 @@ function renderHash(){
   syncButtons();
 }
 
-async function checkLocalOpenwrtImage(){
-  const input=$('image-local-path');
-  const path=input?input.value.trim():'';
-  if(!path||busy)return;
-  clearErr();
-  try{
-    const res=await api('image',{image:path,target:'openwrt'});
-    image=res;
-    $('drop-label').textContent=res.name||path;
+let setupRevision=0;
+function invalidateSetupReview(){
+  setupRevision++;
+  $('confirm-cancel').onclick?.();
+  for(const id of ['wiz-backup-warnings','wiz-review-summary','wiz-review-impact','wiz-review-warnings']){
+    $(id).replaceChildren();
+  }
+}
+const checkWizardImage=bindImageInput('openwrt',$('file'),$('image-local-path'),$('drop'),$('upload-progress'),
+  (info,path,name)=>{
+    image=info;
+    if(!info)invalidateSetupReview();
+    $('drop-label').textContent=info?name:t('drop');
     renderHash();renderStorage();
-  }catch(e){showErr(e)}
+  });
+
+function checkLocalOpenwrtImage(){
+  return checkWizardImage();
 }
 
 function buildSetupParams(){
@@ -140,6 +147,7 @@ function setupImpactData(params,planObj){
 
 let wizBackupPlanTimer=null;
 async function refreshWizBackupWarnings(){
+  const revision=setupRevision;
   const box=$('wiz-backup-warnings');
   if(!box)return;
   const folder=$('backup').value.trim();
@@ -147,14 +155,16 @@ async function refreshWizBackupWarnings(){
   try{
     const params=buildSetupParams();
     const p=await api('plan',{action:'setup',params});
+    if(revision!==setupRevision)return;
     const w=(p.warnings||[]).filter(c=>c==='KEEP_BACKUP_PRIVATE'||c==='BACKUP_INSIDE_INSTALLER');
     renderWarnings(box,w);
   }catch{
-    box.replaceChildren();
+    if(revision===setupRevision)box.replaceChildren();
   }
 }
 
 async function renderWizReview(){
+  const revision=setupRevision;
   const sum=$('wiz-review-summary'),imp=$('wiz-review-impact'),warns=$('wiz-review-warnings');
   if(!sum)return;
   sum.replaceChildren();imp.replaceChildren();warns.replaceChildren();
@@ -163,6 +173,7 @@ async function renderWizReview(){
   const four=params.p45_sectors!==null;
   const rows=[
     [t('review_image'),(image.name||'sysupgrade.bin')+' ('+size(image.bytes)+')'],
+    [t('verify_sha_lbl'),t($('trusted').value.trim()?'verify_matched_local':'verify_computed_only')],
     [t('review_layout'),four?t('four'):t('three')],
     [t('review_kernel'),exactCapacity(params.p44_sectors*512)],
     [t('review_stock_p43'),exactCapacity(params.p43_sectors*512)],
@@ -174,9 +185,11 @@ async function renderWizReview(){
   }
   try{
     const p=await api('plan',{action:'setup',params});
+    if(revision!==setupRevision)return;
     renderImpactList(imp,setupImpactData(params,p));
     renderWarnings(warns,p.warnings);
   }catch(e){
+    if(revision!==setupRevision)return;
     renderImpactList(imp,setupImpactData(params,null));
     showErr(e);
   }
@@ -196,7 +209,8 @@ function confirmSetupModal(params,review){
       'Layout: '+(params.p45_sectors===null?'3 partitions':'4 partitions'),
       'p43: '+exactCapacity(params.p43_sectors*512)+' | p44: '+exactCapacity(params.p44_sectors*512),
       'Block FOTA: '+(params.prevent_updates?'yes':'no'),
-      'Image SHA-256: '+params.sha256.slice(0,16)+'...'
+      'Image SHA-256: '+params.sha256.slice(0,16)+'...',
+      t('verify_sha_lbl')+': '+t($('trusted').value.trim()?'verify_matched_local':'verify_computed_only')
     ]);
     $('confirm-tech-wrap').open=false;
     $('confirm-power').hidden=!review.plan?.power_warning;
@@ -275,15 +289,16 @@ async function runInspect(){
 
 async function runWizardSetup(){
   if(busy)return;clearErr();
+  const revision=setupRevision;
   try{
     const params=buildSetupParams();
     const review=await api('confirm',{action:'setup',params});
-    if(!await confirmSetupModal(params,review))return;
+    if(revision!==setupRevision||mode!=='install'||step!==6)return;
+    if(!await confirmSetupModal(params,review)||revision!==setupRevision)return;
     await startJobUI('setup',params,review.confirmation);
   }catch(e){
-    busy=false;
-    if(mode==='install'&&step===6)step=6;
-    renderView();showErr(e);
+    if(revision!==setupRevision)return;
+    busy=false;renderView();showErr(e);
   }
 }
 
