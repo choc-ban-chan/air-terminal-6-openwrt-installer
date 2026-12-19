@@ -181,13 +181,13 @@ def verify_images(directory, data, manifest, restore_to):
         gpt.append(part.getvalue())
     windows = Windows(state['bytes'], *gpt)
     installer_layout(windows, installed=max(parts) > 43)
-    if len(state['partitions']) != len(parts) or windows.parts != parts or set(state['protected']) != {str(n) for n in range(1, 43)}:
+    if len(state['partitions']) != len(parts) or windows.parts != parts or set(state['protected']) != {str(n) for n in range(1, 43) if n != 2}:
         raise ValueError('backup GPT or protection records differ')
     if any(state['gpt_' + key + '_sha256'] != files['gpt-' + key + '.bin.gz']['raw_sha256']
            for key in ('front', 'back')) or state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
         raise ValueError('backup GPT or prefix metadata differs')
     stock = max(parts) == 43 and state['overlay']['installed'] is False
-    if stock != (data['kind'] == STOCK) or not re.fullmatch('[0-9a-f]{64}', state['protected']['2']):
+    if stock != (data['kind'] == STOCK):
         raise ValueError('backup type or identity differs')
     for key, size in sizes.items():
         if key.startswith('gpt-'):

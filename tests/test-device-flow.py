@@ -177,16 +177,16 @@ def synthetic_device_disk(work):
     return disk, retained
 
 
-def preserve_stock_nv_updates(loop, reference):
+def preserve_stock_updates(loop, reference, numbers):
     """Simulate stock writes after backup; only the expected final disk changes."""
     parts = flow.installer.geometry(reference)
-    for n in (3, 4, 5, 6, 9, 10):
+    for n in numbers:
         data = bytearray(flow.read_at(f'{loop}p{n}', 0, 512))
         data[0] ^= n
         with open(f'{loop}p{n}', 'r+b') as current, open(reference, 'r+b') as expected:
             current.write(data); current.flush(); os.fsync(current.fileno())
             expected.seek(parts[n]['start'] * 512); expected.write(data)
-    return {n: flow.installer.digest(f'{loop}p{n}') for n in (3, 4, 5, 6, 9, 10)}
+    return {n: flow.installer.digest(f'{loop}p{n}') for n in numbers}
 
 
 def main(args):
@@ -438,7 +438,13 @@ def main(args):
                     device_session('device-install', loop, work, args, backup, expected=1, extra=too_small)
                     assert flow.installer.digest(disk) == before
                     print('PASS target below actual p43 usage refused without writes', flush=True)
+                    metadata = json.loads(manifest.read_text())
+                    assert '2' not in metadata['device']['protected']
+                    assert metadata['device']['partitions']['2']['name'] == 'expdb'
+                    expdb = preserve_stock_updates(loop, reference, (2,))
                     output = device_session('device-install', loop, work, args, backup, extra=extra)
+                    assert flow.installer.digest(f'{loop}p2') == expdb[2]
+                    print('PASS expdb-only drift accepted, inventory retained', flush=True)
                     assert '"partition_refresh": "BLKPG"' in output
                     print('PASS agent checked FIT structure and actual kernel capacity after unnamed BLKPG registration', flush=True)
                     print('PASS selective BLKPG update retained mounted p39 and all protected partitions', flush=True)
@@ -473,7 +479,7 @@ def main(args):
                         before = flow.installer.digest(disk)
                         device_session('device-format-data', loop, work, args, expected=1)
                         assert before == flow.installer.digest(disk)
-                    nv = preserve_stock_nv_updates(loop, reference)
+                    nv = preserve_stock_updates(loop, reference, (3, 4, 5, 6, 9, 10))
                     (work / 'device-writes').write_text('')
                     output = device_session('device-rollback', loop, work, args, backup)
                     assert '"partition_refresh": "BLKPG"' in output

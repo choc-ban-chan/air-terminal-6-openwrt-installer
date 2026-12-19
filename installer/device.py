@@ -43,7 +43,7 @@ def disk_windows(session, total):
 
 def partition_hashes(session, parts):
     return {str(n): session.call('hash', n, 0, p['size'] * SECTOR)[0].decode('ascii')
-            for n, p in sorted(parts.items()) if n <= 42}
+            for n, p in sorted(parts.items()) if n <= 42 and n != 2}
 
 
 def check_public_parts(session, parts):
@@ -110,7 +110,6 @@ def device_backup(session, directory):
     sizes = backup.inventory(windows.parts)
     state['partitions'] = {str(n): p for n, p in windows.parts.items()}
     state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
-    state['protected'] = partition_hashes(session, {2: windows.parts[2]})
     kind = backup.SNAPSHOT if installed or state['overlay']['installed'] else backup.STOCK
     directory.mkdir(mode=0o700)
     files = {}
