@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Bounded recovery from one verified backup. No disk names or offsets from callers."""
-import shutil
+import hashlib
 import struct
 
 import backup
@@ -20,16 +20,18 @@ def selection(action, params):
     return TARGETS[target]
 
 
-def check_format(part, path, row):
+def check_format(part, path, row, *, external=False):
     size = row['raw_bytes']
-    if size % 4096 or path.stat().st_size != size:
+    length = path.stat().st_size
+    compact = external and part in (25, 38) and length < size
+    if size % 4096 or (length != size and not compact):
         raise ValueError('Expected a full aligned partition image')
     with path.open('rb') as src:
         header = src.read(2048)
         if len(header) < 2048:
             raise ValueError('Truncated partition header')
         if part in (25, 38):
-            # Only accept the v2 layout, and only with the exact saved image hash.
+            # Validate the supplied extent before any zero padding.
             page, version = struct.unpack_from('<II', header, 36)
             kernel, ramdisk, second, recovery, dtb = (
                 struct.unpack_from('<I', header, i)[0] for i in (8, 16, 24, 1632, 1648))
@@ -38,9 +40,9 @@ def check_format(part, path, row):
                     not kernel or header_size != 1660:
                 raise ValueError('Expected Android boot header v2')
             end = page
-            for length in (kernel, ramdisk, second, recovery, dtb):
-                end += ((length + page - 1) // page) * page
-            if end > size or (recovery and recovery_offset != end - sum(
+            for section in (kernel, ramdisk, second, recovery, dtb):
+                end += ((section + page - 1) // page) * page
+            if end > length or (recovery and recovery_offset != end - sum(
                     ((n + page - 1) // page) * page for n in (recovery, dtb))):
                 raise ValueError('Invalid Android boot image extent')
             return
@@ -60,6 +62,30 @@ def check_format(part, path, row):
             raise ValueError('Invalid ext4 extent')
 
 
+def stage_external(part, source, path, row, expected):
+    """Check the original file digest and return the full partition digest."""
+    regular(source)
+    capacity = row['raw_bytes']
+    value = hashlib.sha256()
+    with source.open('rb') as src, backup.private_file(path) as out:
+        while block := src.read(1024**2):
+            if out.tell() + len(block) > capacity:
+                raise ValueError('Image exceeds partition capacity')
+            out.write(block)
+            value.update(block)
+    if value.hexdigest() != expected:
+        raise ValueError('External image digest differs')
+    check_format(part, path, row, external=True)
+    # Only Android boot files can be shorter. Keep all trailer bytes and
+    # clear the remainder so an earlier image cannot leave a stale tail.
+    with path.open('ab') as out:
+        while out.tell() < capacity:
+            block = bytes(min(1024**2, capacity - out.tell()))
+            out.write(block)
+            value.update(block)
+    return value.hexdigest()
+
+
 def prepare(operation, resolve):
     data, _ = operation.saved
     params = operation.params
@@ -70,21 +96,16 @@ def prepare(operation, resolve):
         name = key + '.bin.gz'
         row = data['files'][name]
         path = operation.work / (key + '.bin')
-        expected = row['raw_sha256']
-        with backup.private_file(path) as out:
-            if operation.action == 'image-write':
-                item = params['images'][key]
-                source = resolve(item['image'])
-                regular(source)
-                if item['sha256'] != expected or source.stat().st_size != row['raw_bytes']:
-                    raise ValueError('External stock image must match this unit and partition backup')
-                with source.open('rb') as src:
-                    shutil.copyfileobj(src, out, length=1024**2)
-            else:
+        if operation.action == 'image-write':
+            item = params['images'][key]
+            expected = stage_external(n, resolve(item['image']), path, row, item['sha256'])
+        else:
+            expected = row['raw_sha256']
+            with backup.private_file(path) as out:
                 backup.unpack(operation.backup / name, row, row['raw_bytes'], out)
-        if digest(path) != expected:
-            raise ValueError('Recovery input digest differs')
-        check_format(n, path, row)
+            if digest(path) != expected:
+                raise ValueError('Recovery input digest differs')
+            check_format(n, path, row)
         inputs[n] = path, expected
     return inputs
 

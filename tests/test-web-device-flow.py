@@ -159,7 +159,8 @@ def main(args):
                     fixture.copy_image(disk,reference)
                     client.operation('backup',dict(common,backup=str(backup),wizard=True),env)
                     raw = gzip.decompress((backup / 'p26.bin.gz').read_bytes())
-                    uploaded = client.request('upload?target=p26', raw=raw)
+                    external = raw[:65535] + bytes([raw[65535] ^ 1]) + raw[65536:]
+                    uploaded = client.request('upload?target=p26', raw=external)
                     assert uploaded['verification']['format'] == 'raw_size_only'
                     target = dict(common, target='p26', recovery_slot='b', backup=str(backup))
                     for action in ('selective-restore', 'image-write'):
@@ -174,6 +175,11 @@ def main(args):
                         assert preview['verification']['signature'] == 'not_checked'
                         result = client.operation(action, dict(target, plan_digest=preview['plan_digest']), env)
                         assert result['plan'] == preview and result['partitions'] == {'p26': 'restored'}
+                        if action == 'image-write':
+                            assert Path(f'{loop}p26').read_bytes() == external
+                            del target['images']
+                            restore = client.operation('selective-restore', dict(target, preview=True), env)['plan']
+                            client.operation('selective-restore', dict(target, plan_digest=restore['plan_digest']), env)
                         assert fixture.compare(reference, disk) == 536870912
                     print('PASS Web stock upload, live confirmation and recovery of p26', flush=True)
                     # A completed repair invalidates the wizard's device inspection.

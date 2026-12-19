@@ -209,6 +209,7 @@ class WebTest(unittest.TestCase):
         for key in ('p43', 'p44', 'boot0', 'p26&target=p39'):
             self.assertEqual(self.request('POST', upload + key, raw=bytes(4096), headers=headers)[0], 400)
         self.assertFalse(self.app.uploads)
+        self.assertEqual(self.request('POST', upload + 'p38', raw=bytes(4103), headers=headers)[0], 200)
         status, _, body = self.request('POST', upload + 'p26', raw=bytes(4096), headers=headers)
         self.assertEqual(status, 200)
         info = json.loads(body)

@@ -223,8 +223,13 @@ slot always requires a separate action after repair.
 `installer/maintenance.py` checks the surviving stock boot chain, calibration,
 GPT and selected full extents against one trusted same-device backup. The
 surviving slot must be running, preferred and explicitly confirmed healthy.
-The tests cover Android v2 and ext4/SquashFS fixtures. External stock input
-must exactly match the corresponding saved partition. No signature is checked.
+The tests cover Android v2 and ext4/SquashFS fixtures. For image-write the backup anchors the device and surviving firmware.
+Each external file has its own expected SHA-256. Check Android v2 extents
+before padding, preserve any trailing bytes, then zero-fill the remaining
+boot partition. The agent verifies the padded digest after writing.
+Root files must fill their partition and retain the saved overlay boundary.
+Neither a format check nor a checksum establishes compatibility or authenticity.
+Selective restore continues to require the saved partition digest.
 The agent compares the preimage again, writes each changed root before its
 boot image, flushes and hashes the full extent. No automatic retry or rollback
 occurs after interruption. Recover from the preserved stock shell.

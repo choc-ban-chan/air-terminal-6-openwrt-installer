@@ -139,7 +139,7 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
 
 
 
-def synthetic_device_disk(work):
+def synthetic_device_disk(work, boot_sectors=8):
     disk, retained = base_synthetic_disk(work)
     # Reserve a realistic independent A overlay before the relocated B/data extents.
     original_run('sgdisk', '-d39', '-d43', '-a1', '-n26:2048:+32M', '-c26:rootfs_a',
@@ -175,7 +175,8 @@ def synthetic_device_disk(work):
     command = ['sgdisk', '-a1']
     for i, n in enumerate(n for n in range(2, 43) if n not in (26, 39)):
         start = 1100 + i * 16
-        command += [f'-n{n}:{start}:{start + 7}', f'-c{n}:{NAMES[n - 1]}']
+        sectors = boot_sectors if n in (25, 38) else 8
+        command += [f'-n{n}:{start}:{start + sectors - 1}', f'-c{n}:{NAMES[n - 1]}']
     original_run(*command, disk, capture=True)
     return disk, retained
 

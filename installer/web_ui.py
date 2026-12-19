@@ -160,9 +160,10 @@ class App:
         if target != 'openwrt':
             if target not in ('p25', 'p26', 'p38', 'p39'):
                 raise ApiError('Choose a supported stock partition')
-            limit = (32 if target in ('p25', 'p38') else 128) * MIB
-            if not 0 < before.st_size <= limit or before.st_size % 4096:
-                raise ApiError('Expected an aligned stock image within partition capacity')
+            boot_image = target in ('p25', 'p38')
+            limit = (32 if boot_image else 128) * MIB
+            if not 2048 <= before.st_size <= limit or (not boot_image and before.st_size % 4096):
+                raise ApiError('Invalid image size for the selected partition')
         value = digest(path)
         if not os.path.samestat(before, path.stat()) or before.st_size != path.stat().st_size or before.st_mtime_ns != path.stat().st_mtime_ns:
             raise ApiError('The image changed while checking it; select it again')

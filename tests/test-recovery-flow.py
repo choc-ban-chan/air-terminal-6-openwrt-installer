@@ -16,7 +16,7 @@ from images import digest
 
 
 def main(args, work):
-    disk, _ = fixture.synthetic_device_disk(work)
+    disk, _ = fixture.synthetic_device_disk(work, boot_sectors=16)
     backup = work / 'standard'
     with fixture.flow.installer.loop(disk) as loop:
         def call(action, *options, expected=0):
@@ -78,6 +78,26 @@ def main(args, work):
             assert preview['partition_status'][f'p{root}'] == 'unchanged'
             call('image-write', *common, *images, '--plan-digest', preview['plan_digest'])
             assert digest(disk) == good
+            # External inputs differ from the recovery backup on both targets.
+            root_path, boot_path = images[2], images[6]
+            with root_path.open('r+b') as stream:
+                stream.seek(65535)
+                stream.write(b'X')
+            capacity = boot_path.stat().st_size
+            compact = boot_path.read_bytes()[:4095] + b'Xtrailer'
+            boot_path.write_bytes(compact)
+            images[3], images[7] = digest(root_path), digest(boot_path)
+            preview = call('image-write', *common, *images, '--live-plan')['plan']
+            assert set(preview['partition_status'].values()) == {'replace'}
+            assert 'SHORT_BOOT_IMAGES_ZERO_PADDED' in preview['warnings']
+            call('image-write', *common, *images, '--plan-digest', preview['plan_digest'])
+            assert digest(f'{loop}p{root}') == images[3]
+            assert boot_path.read_bytes() == compact
+            assert Path(f'{loop}p{boot}').read_bytes() == compact.ljust(capacity, bytes(1))
+            restore = call('selective-restore', *common, '--live-plan')['plan']
+            call('selective-restore', *common, '--plan-digest', restore['plan_digest'])
+            assert digest(disk) == good
+            print('PASS', target, 'external root and short boot, trailer, zero fill and restore', flush=True)
             print('PASS', target, 'opposite slot, exact image pair, no-op, stale plan refusal and full disk comparison', flush=True)
         common = ['--target', 'p43', '--recovery-slot', 'b', '--backup', backup]
         write(43, b'damaged')

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Policy checks with synthetic sectors, files and HTTP-free session stubs."""
+import struct
 import sys
 import tempfile
 import unittest
@@ -76,6 +77,29 @@ class Policy(unittest.TestCase):
             for n in (25, 26, 38, 39, 43):
                 with self.assertRaises(ValueError):
                     maintenance.check_format(n, path, dict(raw_bytes=4096, squashfs_prefix_bytes=65536))
+
+    def test_external_boot_extent(self):
+        header = bytearray(4096)
+        header[:8] = b'ANDROID!'
+        struct.pack_into('<I', header, 8, 2048)
+        struct.pack_into('<II', header, 36, 2048, 2)
+        struct.pack_into('<I', header, 1644, 1660)
+        row = dict(raw_bytes=8192)
+        with tempfile.TemporaryDirectory() as work:
+            src = Path(work) / 'boot.img'
+            for i, payload in enumerate((header[:-1], header + bytes(4097), bytes(4096))):
+                src.write_bytes(payload)
+                with self.assertRaises(ValueError):
+                    maintenance.stage_external(38, src, Path(work) / str(i), row, maintenance.digest(src))
+            src.write_bytes(header + b'trailer')
+            with self.assertRaises(ValueError):
+                maintenance.check_format(38, src, row)
+            with self.assertRaises(ValueError):
+                maintenance.stage_external(38, src, Path(work) / 'bad', row, '0'*64)
+            staged = Path(work) / 'good'
+            value = maintenance.stage_external(38, src, staged, row, maintenance.digest(src))
+            self.assertEqual(value, maintenance.digest(staged))
+            self.assertEqual(staged.read_bytes(), src.read_bytes().ljust(8192, bytes(1)))
 
     def test_plan_and_late_change(self):
         state = boot.describe(self.sector, 'b')

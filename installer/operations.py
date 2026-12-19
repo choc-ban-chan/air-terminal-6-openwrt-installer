@@ -58,6 +58,10 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
     target = {key: params[key] for key in ('target', 'recovery_slot', 'slot', 'mode', 'current_sha256', 'target_sha256',
               'sha256', 'p43_sectors', 'p44_sectors', 'p45_sectors') if key in params}
     warnings = []
+    if action == 'image-write' and stock_inputs(action, params):
+        warnings.append('IMAGE_COMPATIBILITY_NOT_CHECKED')
+        if any(key in changes for key in ('p25', 'p38')):
+            warnings.append('SHORT_BOOT_IMAGES_ZERO_PADDED')
     if action in ('backup', 'setup', 'loader-update') and params.get('backup'):
         warnings = ['KEEP_BACKUP_PRIVATE'] + destination_warnings(params['backup'])
     erases = []
