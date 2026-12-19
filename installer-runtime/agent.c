@@ -341,6 +341,7 @@ static dev_t mounted_backing(unsigned int a, unsigned int b)
 }
 struct stock_identity {
 	char stock[128], kernel[128], slot;
+	bool root_verified;
 };
 static void version_text(const char *path, char *out, size_t capacity)
 {
@@ -391,8 +392,8 @@ static void guard(struct stock_identity *identity)
 	if (slots != 1 || roots != 1 || slot_id != root_slot || !shell_init) fail("ambiguous stock boot arguments");
 	text_file("/proc/self/mountinfo", value, sizeof(value));
 	identity->slot = slot_id;
-	dev_t protected[6] = {0}; unsigned int parts[6] = {39, 43, 26, 44, 45, 46};
-	for (size_t i = 0; i < 6; i++) {
+	dev_t protected[8] = {0}; unsigned int parts[8] = {39, 43, 26, 44, 45, 46, 25, 38};
+	for (size_t i = 0; i < 8; i++) {
 		char sysfs[128], name[640]; struct stat st;
 		snprintf(sysfs, sizeof(sysfs), "/sys/class/block/mmcblk0p%u/dev", parts[i]);
 		if (stat(sysfs, &st) && i >= 2 && errno == ENOENT) continue;
@@ -409,7 +410,7 @@ static void guard(struct stock_identity *identity)
 		    sscanf(separator + 3, "%63s %511s %511s", type, source, super) != 3) fail("invalid mountinfo");
 		if (!strcmp(target, "/") && !strcmp(type, "overlay")) fail("early shell root is an overlay");
 		dev_t dev = makedev(a, b), backing = mounted_backing(a, b);
-		for (size_t i = 0; i < 6; i++) {
+		for (size_t i = 0; i < 8; i++) {
 			if (protected[i] && backing == protected[i]) fail("protected partition has a mounted loop view");
 			if (!protected[i] || dev != protected[i]) continue;
 			if (i != root_idx || strcmp(root, "/") || strcmp(target, "/") || strcmp(type, "squashfs") ||
@@ -418,6 +419,7 @@ static void guard(struct stock_identity *identity)
 				fail("unsafe protected partition mount");
 		}
 	}
+	identity->root_verified = root_mounts == 1;
 }
 static int run(char *const args[])
 {
@@ -451,6 +453,61 @@ static void check_fit(const char *path, uint64_t capacity)
  if(run(args)) fail("unsupported or malformed FIT payload");
 }
 
+static void commit_extent(int fd, int input, uint64_t received, uint64_t offset,
+			  uint64_t length, const char *expected, char actual[65])
+{
+	if (received != length || lseek(fd, (off_t)offset, SEEK_SET) < 0) fail("invalid write stream");
+	struct hash h = hash_initial(); uint64_t left = length;
+	while (left) {
+		size_t n = left < CHUNK ? (size_t)left : CHUNK;
+		transfer(input, buffer, n, false); hash_update(&h, buffer, n);
+		transfer(fd, buffer, n, true); left -= n;
+	}
+	close(input); hex_digest(&h, actual);
+	if (fsync(fd) || strcmp(actual, expected)) fail("write digest or flush failed; inspect before recovery");
+	extent_hash(fd, offset, length, actual);
+	if (strcmp(actual, expected)) fail("readback digest differs; rollback required");
+	close(fd);
+}
+
+#ifdef AIR6_RECOVERY_TEST
+/* Qualification build only. Never widen the ordinary write or restore39 commands. */
+static void restore_part(const struct stock_identity *id, char **fields, char actual[65])
+{
+	uint64_t part = number(fields[2]), length = number(fields[3]), size, start, sectors;
+	const char *label = NULL;
+	if (!authorized || !id->root_verified) fail("verified early root required");
+	if (id->slot == 'a' && part == 38) label = "boot_b";
+	if (id->slot == 'a' && part == 39) label = "rootfs_b";
+	if (id->slot == 'b' && part == 25) label = "boot_a";
+	if (id->slot == 'b' && part == 26) label = "rootfs_a";
+	if (part == 43) label = "user_data";
+	char name[73], before[65];
+	if (!label || !gpt_entry(part, &start, &sectors, name) || strcmp(label, name) ||
+	    !length || length % 4096 || length / 512 != sectors)
+		fail("unsupported recovery target");
+	unsigned char record[20];
+	int misc = device(1, O_RDONLY, &size);
+	unsigned int active = id->slot == 'a' ? 12 : 17;
+	unsigned int other = id->slot == 'a' ? 17 : 12;
+	if (pread(misc, record, sizeof(record), 2048) != sizeof(record) ||
+	    memcmp(record, "\0\0\0\0BCAB\1\2\0\0", 12) || record[active] != 15 ||
+	    record[other] != 14 || record[active + 1] >= 3 || record[other + 1] > 3 ||
+	    record[14] != 1 || record[19] != 1 || record[15] || record[16])
+		fail("unsafe recovery boot control");
+	close(misc);
+	int fd = device(part, O_RDWR | O_EXCL, &size);
+	if (length != size) fail("expected full recovery image");
+	extent_hash(fd, 0, size, before);
+	if (strcmp(before, fields[4]) || !strcmp(before, fields[5])) fail("recheck recovery target");
+	char path[128];
+	snprintf(path, sizeof(path), "/blob/%s", fields[6]);
+	uint64_t received;
+	int input = get(path, &received);
+	commit_extent(fd, input, received, 0, length, fields[5], actual);
+}
+#endif
+
 static void write_device(unsigned int part, uint64_t offset, uint64_t length,
 			 const char *resource, const char *expected, char actual[65], bool restore39)
 {
@@ -458,6 +515,7 @@ static void write_device(unsigned int part, uint64_t offset, uint64_t length,
 		fail("write is not authorized");
 	uint64_t size; int fd = device(part, O_RDWR, &size);
     if(part==44 || part==45) {uint64_t checked;int target=kernel_target(O_RDONLY,&checked);close(target);}
+	if (part == 43 && (offset || length != size)) fail("p43 requires a full image");
 	if (offset > size || length > size - offset || !length) fail("write extent outside partition");
 	if ((part == 44 || part == 45) && !kernel_invalidated) fail("kernel must be invalidated before payload updates");
 	if (part == 39 && (!restore39 || offset % 65536 || offset < 65536 || length != size - offset))
@@ -478,19 +536,8 @@ static void write_device(unsigned int part, uint64_t offset, uint64_t length,
   check_fit("kernel.fit",size);
   input=open("kernel.fit",O_RDONLY|O_NOFOLLOW|O_CLOEXEC);received=length;
   if(input<0) fail("staged FIT open failed");
- } else input=get(path,&received);
- if (received != length || lseek(fd, (off_t)offset, SEEK_SET) < 0) fail("invalid write stream");
-	struct hash h = hash_initial(); uint64_t left = length;
-	while (left) {
-		size_t n = left < CHUNK ? (size_t)left : CHUNK;
-		transfer(input, buffer, n, false); hash_update(&h, buffer, n);
-		transfer(fd, buffer, n, true); left -= n;
-	}
-	close(input); hex_digest(&h, actual);
-	if (strcmp(actual, expected) || fsync(fd)) fail("write digest or flush failed; rollback required");
-	extent_hash(fd, offset, length, actual);
-	if (strcmp(actual, expected)) fail("readback digest differs; rollback required");
-	close(fd);
+ } else { input=get(path,&received); }
+	commit_extent(fd, input, received, offset, length, expected, actual);
     if (part == 44) kernel_invalidated = false;
 }
 static uint64_t overlay_boundary(unsigned int part)
@@ -1261,7 +1308,13 @@ int main(int argc, char **argv)
 			if (!strcmp(op, "read")) { result(id, "ok", fd, offset, bytes, NULL); close(fd); current_id = NULL; continue; }
 			extent_hash(fd, offset, bytes, answer); close(fd);
 		} else if (!strcmp(op, "authorize") && count == 2) {
+			signal(SIGHUP, SIG_IGN);
+			signal(SIGINT, SIG_IGN);
 			authorized = true;
+#ifdef AIR6_RECOVERY_TEST
+		} else if (!strcmp(op, "restore-part") && count == 7) {
+			restore_part(&identity, fields, answer);
+#endif
 		} else if (!strcmp(op, "stage") && count == 6) {
 			if (strcmp(fields[2], "e2fsck") && strcmp(fields[2], "resize2fs") && strcmp(fields[2], "mke2fs") && strcmp(fields[2], "kit.tar") && strcmp(fields[2], "kernel.fit")) fail("invalid staged asset");
 			uint64_t size = number(fields[3]); if (size > (!strcmp(fields[2], "kernel.fit") ? 256 : 16) * CHUNK) fail("staged asset too large");
@@ -1274,9 +1327,13 @@ int main(int argc, char **argv)
 				if (!same_loader("kit", true)) fail("invalid extracted loader kit");
 			}
 		} else if ((!strcmp(op, "loader-export") || !strcmp(op, "loader-update")) && count == 2) {
-			if (identity.slot != 'b' || strcmp(identity.stock, "1.01.46") ||
-			    strcmp(identity.kernel, "5.4.238") || !same_loader("kit", true))
-				fail("requires matching kit and qualified stock B");
+			bool qualified = identity.slot == 'b' && !strcmp(identity.stock, "1.01.46") &&
+					 !strcmp(identity.kernel, "5.4.238");
+#ifdef AIR6_RECOVERY_TEST
+			qualified |= identity.slot == 'a' && identity.root_verified;
+#endif
+			if (!qualified || !same_loader("kit", true))
+				fail("requires matching kit and qualified stock shell");
 			if (!strcmp(op, "loader-export")) {
 				export_loader(id);
 				current_id = NULL;
@@ -1284,7 +1341,10 @@ int main(int argc, char **argv)
 			}
 			update_loader(answer);
 		} else if (!strcmp(op, "invalidate-kernel") && count == 2) {
-            invalidate_kernel();
+#ifndef AIR6_RECOVERY_TEST
+			if (identity.slot != 'b') fail("payload updates require stock B");
+#endif
+			invalidate_kernel();
         } else if (!strcmp(op, "write") && count == 7) {
 			write_device((unsigned int)number(fields[2]), number(fields[3]), number(fields[4]), fields[6], fields[5], answer, false);
 		} else if (!strcmp(op, "restore39") && count == 7) {

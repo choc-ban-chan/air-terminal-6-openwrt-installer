@@ -71,7 +71,7 @@ static void record_write(int fd, off_t offset, size_t size)
 	struct stat st;
 	int (*next_stat)(const char *, struct stat *) = dlsym(RTLD_NEXT, "stat");
 	if (fstat(fd, &st) || !S_ISBLK(st.st_mode)) return;
-	unsigned int parts[] = {1, 39, 43, 44, 45};
+	unsigned int parts[] = {1, 25, 26, 38, 39, 43, 44, 45};
 	for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
 		char name[128]; struct stat other;
 		snprintf(name, sizeof(name), "%sp%u", disk, parts[i]);
