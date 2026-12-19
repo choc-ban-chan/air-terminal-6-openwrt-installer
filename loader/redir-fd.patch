@@ -1,0 +1,27 @@
+--- a/user/redir.c
++++ b/user/redir.c
+@@ -1,5 +1,6 @@
+ #include <dlfcn.h>
+ #include <errno.h>
++#include <unistd.h>
+ #include <stdarg.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+@@ -11,7 +12,16 @@
+ 
+ static long dev_kexec_ioctl(int cmd, void *arg)
+ {
+-	return ioctl(open("/dev/kexec", O_RDONLY), cmd, arg);
++	int fd = open("/dev/kexec", O_RDONLY | O_CLOEXEC);
++	int result, saved;
++
++	if (fd < 0)
++		return -1;
++	result = ioctl(fd, cmd, arg);
++	saved = errno;
++	close(fd);
++	errno = saved;
++	return result;
+ }
+ 
+ long syscall(long num, ...)

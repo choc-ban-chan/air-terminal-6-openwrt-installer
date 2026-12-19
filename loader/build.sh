@@ -64,6 +64,7 @@ sh "$here/build-partx.sh" "$runtime/partx"
 
 cp -R "$here/kexec-mod" "$work/kexec-mod"
 (cd "$work/kexec-mod" && patch -p1 < "$here/redir-getrandom.patch")
+(cd "$work/kexec-mod" && patch -p1 < "$here/redir-fd.patch")
 "$cc" -Os -Wall -Wextra -Werror -fPIC -shared -static-libgcc -Wl,--build-id=none \
     "$work/kexec-mod/user/redir.c" -o "$runtime/redir.so"
 "$strip" --strip-all "$runtime/redir.so"

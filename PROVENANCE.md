@@ -28,7 +28,7 @@ identifies the external reset mode. No vendor driver code or binary is included.
 
 | Component | Upstream Source & Pin | License | Package Treatment |
 |---|---|---|---|
-| **kexec-mod** | [github.com/fabianishere/kexec-mod](https://github.com/fabianishere/kexec-mod/tree/4ba956fd60b29d2fea324515596b392afdcfa2c5) (`4ba956fd60b29d2fea324515596b392afdcfa2c5`) | GPL-2.0-or-later (`COPYING.txt`; GPL-2.0 in `cpu-reset.h`) | Adapted sources and upstream notices retained in `loader/kexec-mod/`. Kernel 5.4 compatibility delta recorded in `loader/kexec-mod-air6.patch`; getrandom patch applied to `user/redir.c` at build time. |
+| **kexec-mod** | [github.com/fabianishere/kexec-mod](https://github.com/fabianishere/kexec-mod/tree/4ba956fd60b29d2fea324515596b392afdcfa2c5) (`4ba956fd60b29d2fea324515596b392afdcfa2c5`) | GPL-2.0-or-later (`COPYING.txt`; GPL-2.0 in `cpu-reset.h`) | Adapted sources and upstream notices retained in `loader/kexec-mod/`. Kernel 5.4 compatibility delta recorded in `loader/kexec-mod-air6.patch`; getrandom and descriptor lifetime patches applied to `user/redir.c` at build time. |
 | **kexec-tools** | [kexec-tools-2.0.32.tar.xz](https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz), SHA-256 `8f81422a5fd2362cf6cb001b511e535565ed0f32c2f4451fb5eb68fed6710a5d` | GPL-2.0 (`COPYING`) | External hash-checked build input. `loader/kexec-tools.COPYING` and `loader/kexec-tools-kaslr-seed.patch` included. |
 | **libfdt** | [SBA6D-OSS](https://github.com/soralis0912/SBA6D-OSS/tree/c7508cb46a6f51c9873604d6a94c94d5c433a8b6/kernel/src-scrubbed/scripts/dtc/libfdt) (`c7508cb46a6f51c9873604d6a94c94d5c433a8b6`) | BSD-2-Clause (dual GPL/BSD; BSD-2-Clause selected) | Unmodified files and original notices retained in `loader/libfdt/`. |
 | **SoftBank Stock Kernel Headers** | [SBA6D-OSS](https://github.com/soralis0912/SBA6D-OSS/tree/c7508cb46a6f51c9873604d6a94c94d5c433a8b6/kernel/src-scrubbed) (`c7508cb46a6f51c9873604d6a94c94d5c433a8b6`) | GPL-2.0 | External build input for compiling the Stock `5.4.238` bridge kernel modules. `loader/stock-abi.symvers` records verified kernel symbol CRCs; no vendor binary or signing key is imported. |
@@ -43,6 +43,7 @@ identifies the external reset mode. No vendor driver code or binary is included.
 
 | Patch | SHA-256 | License |
 |---|---|---|
+| `loader/redir-fd.patch` | `4cfcb8400d1927e3b9afdd16d0187e1febcda0d8253ac7706dc9b41b7baa41ef` | GPL-2.0-or-later |
 | `loader/redir-getrandom.patch` | `22c1fc18dd66ec8801fb99380450517bf06102c10c916f721fd4d428afce8534` | GPL-2.0-or-later |
 | `loader/kexec-tools-kaslr-seed.patch` | `9f8f20d30804026501567148a5bd70f65b0b3d71715c5bf0d05a6d30148a3c54` | GPL-2.0 |
 | `loader/kexec-mod-air6.patch` | `6d394d6eeaf4443eb039c6ee513c518cc5423ad913d453bb1e85e14fff3e1196` | GPL-2.0-only |
