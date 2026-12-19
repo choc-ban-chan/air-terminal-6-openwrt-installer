@@ -35,9 +35,11 @@ def main():
     p.add_argument('--sha256', required=True)
     p.add_argument('--p43-sectors', required=True, type=int)
     p.add_argument('--p44-sectors', type=int, help='kernel capacity in aligned 512-byte sectors; default uses FIT recommendation')
-    for action in ('device-loader-update', 'device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
+    for action in ('device-selective-restore', 'device-image-write', 'device-loader-update', 'device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
                    'device-reflash', 'device-boot-slot', 'device-format-data', 'device-fota'):
         p = sub.add_parser(action)
+        p.add_argument('--live-plan', dest='preview', action='store_true', help='inspect live write impact without authorizing writes')
+        p.add_argument('--plan-digest', help='require the same live plan at execution')
         p.add_argument('--plan', action='store_true', help='check PC inputs and show scope without connecting')
         p.add_argument('--yes', action='store_true', help='confirm the specified changes')
         p.add_argument('--json', action='store_true', help='write one JSON result to stdout')
@@ -51,6 +53,16 @@ def main():
         if action in ('device-setup', 'device-install', 'device-reflash'):
             p.add_argument('--sysupgrade', required=True, type=Path)
             p.add_argument('--sha256', required=True)
+        if action in ('device-image-write', 'device-selective-restore'):
+            p.add_argument('--target', required=True)
+            p.add_argument('--backup', type=Path)
+            p.add_argument('--recovery-slot', choices=('a', 'b'))
+            if action == 'device-image-write':
+                p.add_argument('--sysupgrade', type=Path)
+                p.add_argument('--sha256')
+                p.add_argument('--part', dest='images', nargs=3, action='append', metavar=('PART', 'FILE', 'SHA256'))
+        if action in ('device-reflash', 'device-image-write', 'device-loader-update'):
+            p.add_argument('--recovery-backup', type=Path)
         if action == 'device-loader-update':
             p.add_argument('--dry-run', action='store_true', help='inspect the live loader without writing')
             p.add_argument('--backup', type=Path, help='new directory to hold the previous kit')

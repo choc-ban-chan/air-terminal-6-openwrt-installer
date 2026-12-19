@@ -175,7 +175,7 @@ def main(args):
                     assert state['inspection']['state']=='installed' and 46 in {int(n) for n in state['inspection']['partitions']}
                     assert state['inspection']['boot_control']['preferred_slot']=='a'
                     client.operation('boot-slot',dict(common,slot='b'),env)
-                    nv=fixture.preserve_stock_nv_updates(loop,reference)
+                    nv=fixture.preserve_stock_updates(loop,reference,(3,4,5,6,9,10))
                     client.operation('rollback',dict(common,backup=str(backup)),env)
                     assert nv=={n:flow.installer.digest(f'{loop}p{n}') for n in nv}
                     print('PASS Web rollback preserved stock NV updates made after backup',flush=True)

@@ -32,7 +32,7 @@ def run(session, operation):
     info, windows = device.device_layout(session)
     device.installed_layout(windows)
     sector = session.call('read', 1, 2048, 512)[0]
-    device.check_loader_target(info, sector)
+    operation.check_loader(session, info, sector)
     archive, target, files, shipped = operation.target
     device.stage(session, archive, 'kit.tar', target)
     exported = operation.work / 'export.tar'

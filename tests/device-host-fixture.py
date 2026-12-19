@@ -18,5 +18,9 @@ storage.STOCK_B_START = 67584
 storage.STOCK_B_SECTORS = 131072
 storage.FIRST = 198656
 storage.LAST = 198656 + 786432
+if '--fixture-recovery' in sys.argv:
+    import maintenance
+    maintenance.QUALIFIED = frozenset(maintenance.TARGETS) | {'early-a'}
+    sys.argv.remove('--fixture-recovery')
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')

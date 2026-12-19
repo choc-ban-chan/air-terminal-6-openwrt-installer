@@ -45,7 +45,8 @@ def boot_areas():
 def device_session(action, loop, work, args, backup=None, expected=0, extra=None, mounted=False, mount_case='ro', reason=None):
     root = work / 'early-root'
     root.mkdir(exist_ok=True)
-    context = flow.installer.mounted(f'{loop}p39', root, 'squashfs', 'ro') if mount_case != 'none' else nullcontext()
+    root_part = 26 if getattr(args, 'early_a', False) else 39
+    context = flow.installer.mounted(f'{loop}p{root_part}', root, 'squashfs', 'ro') if mount_case != 'none' else nullcontext()
     with context:
         return _device_session(action, loop, work, args, backup, expected, extra, mounted, mount_case, reason)
 
@@ -56,6 +57,8 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
         '/etc/knos-config/INPUT_VERSION': '1.01.46\n',
         '/proc/sys/kernel/osrelease': '5.4.238\n', '/proc/1/comm': 'sh\n',
         '/proc/cmdline': 'root=/dev/mmcblk0p39 bootslot=b init=/etc/preinit init=/bin/sh\n'}.items():
+        if getattr(args, 'early_a', False):
+            value = value.replace('1.01.46', '1.01.52').replace('p39 bootslot=b', 'p26 bootslot=a')
         flow.put(fixture, name, value)
     lines = []
     for line in Path('/proc/self/mountinfo').read_text().splitlines():

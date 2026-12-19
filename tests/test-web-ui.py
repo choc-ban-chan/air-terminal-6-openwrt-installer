@@ -36,6 +36,11 @@ class FakeSession:
         self.lock = threading.Lock()
         self.pending = None
         self.failed = False
+    def call(self, op, *args):
+        if op == 'info':
+            return b'{"slot":"b","stock":"1.01.46","kernel":"5.4.238"}', None
+        assert op == 'read'
+        return bytes.fromhex('0000000042434142010200000e000100000f0001').ljust(512, b'\0'), None
     def bootstrap(self, address):
         return '( printf synthetic )'
     def __enter__(self):
@@ -153,7 +158,7 @@ class WebTest(unittest.TestCase):
         held=[]
         def enumerate_adapters(family,flags,reserved,first,size):
             adapter=first.contents
-            adapter.status=1;adapter.friendly='Synthetic Ethernet'
+            adapter.status=2;adapter.type=6;adapter.friendly='Synthetic Ethernet'
             unicast=type(adapter.unicast)._type_()
             raw=ctypes.create_string_buffer(struct.pack('<HH4s',socket.AF_INET,0,socket.inet_aton('192.0.2.9')))
             unicast.socket.address=ctypes.addressof(raw);unicast.socket.length=8
@@ -161,7 +166,7 @@ class WebTest(unittest.TestCase):
             return 0
         class DLL: GetAdaptersAddresses=staticmethod(enumerate_adapters)
         with patch.object(ctypes,'WinDLL',return_value=DLL(),create=True):
-            self.assertEqual(web_platform._windows_ipv4(),[{'address':'192.0.2.9','interface':'Synthetic Ethernet'}])
+            self.assertEqual(web_platform._windows_ipv4(),[{'address':'192.0.2.9','interface':'Synthetic Ethernet','link_up':False}])
 
     def test_upload_and_direct_path_hash(self):
         root = bytearray(2 * 1024 * 1024)
@@ -213,7 +218,11 @@ class WebTest(unittest.TestCase):
         changed=dict(params,slot='b')
         self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':changed,**confirmation})[0],403)
         confirmation=self.post('/api/confirm',{'action':'boot-slot','params':params})[1]
-        with patch.object(web_ui,'Session',FakeSession),patch.object(web_ui.device,'device_boot_slot',return_value={'slot':'a'}):
+        def select(session, slot, planned):
+            after = web_ui.device.boot_control(session.call('read')[0], slot)
+            session.call = lambda *args: (after, None)
+            return {'slot': slot}
+        with patch.object(web_ui,'Session',FakeSession),patch.object(web_ui.device,'device_boot_slot',side_effect=select):
             status,job=self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})
             self.assertEqual(status,202);self.assertEqual(self.wait(job['id'])['status'],'complete')
             self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})[0],403)
@@ -366,7 +375,7 @@ class WebTest(unittest.TestCase):
         cli = [sys.executable, str(ROOT / 'installer/air6-install.py'), 'device-boot-slot',
                '--listen', '127.0.0.1', '--slot', 'a', '--runtime', str(self.app.runtime), '--json']
         run = subprocess.run(cli + ['--plan'], check=True, capture_output=True)
-        params = {'listen': '127.0.0.1', 'slot': 'a'}
+        params = {'listen': '127.0.0.1', 'port': 8765, 'slot': 'a'}
         plan = self.post('/api/plan', {'action': 'boot-slot', 'params': params})[1]
         self.assertEqual(json.loads(run.stdout)['result']['plan'], plan)
         refused = subprocess.run(cli, capture_output=True)

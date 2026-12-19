@@ -24,6 +24,11 @@ def run(args, work):
         return {'verified': True, 'kind': saved['kind'], 'version': saved['version'], 'files': len(saved['files'])}
     params = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()
               if v is not None and k not in ('action', 'kit', 'runtime', 'json', 'yes', 'bootstrap_file', 'plan')}
+    if 'images' in params:
+        items = params['images']
+        params['images'] = {key: dict(image=path, sha256=sha) for key, path, sha in items}
+        if len(params['images']) != len(items):
+            raise ValueError('Duplicate recovery target')
     if 'sysupgrade' in params:
         params['image'] = params.pop('sysupgrade')
     operation = Operation(action, params, args.runtime, work, kit=getattr(args, 'kit', None))
@@ -31,12 +36,18 @@ def run(args, work):
     if args.plan:
         return {'plan': details, 'device_checked': False}
     progress({'plan': details})
-    if details['confirmation_required'] and not args.yes:
+    def review(live):
+        if args.yes or not live['confirmation_required']:
+            return True
         if args.json or not sys.stdin.isatty():
             raise PermissionError('Review the plan and confirm with --yes')
         print('Type YES to continue: ', end='', file=sys.stderr, flush=True)
         if sys.stdin.readline().strip() != 'YES':
-            raise PermissionError('Cancelled before connecting')
+            raise PermissionError('Cancelled before writing')
+        return True
+
+    if details['confirmation_required'] and not args.preview and not args.yes and (args.json or not sys.stdin.isatty()):
+        raise PermissionError('Review the live plan and confirm with --yes')
     if args.json and not args.bootstrap_file:
         raise ValueError('Use --bootstrap-file with --json to keep the command out of logs')
     with Session(args.listen, args.port, args.runtime / 'air6-device-agent', progress) as session:
@@ -48,7 +59,7 @@ def run(args, work):
         else:
             print('Use a stock early shell. Keep this one-time command private.')
             print('Bootstrap: ' + command, flush=True)
-        return operation.execute(session, confirmed=True, finished=lambda step: progress({'finished_step': step}))
+        return operation.execute(session, review=review, finished=lambda step: progress({'finished_step': step}))
 
 
 def run_session(args):

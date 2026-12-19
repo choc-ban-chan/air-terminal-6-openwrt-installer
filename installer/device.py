@@ -507,7 +507,11 @@ def device_reflash(session, operation):
     info, windows = device_layout(session)
     parts = installed_layout(windows)
     before = session.call('read', 1, 2048, 512)[0]
-    control = check_loader_target(info, before)
+    if info.get('slot') == 'a' and getattr(operation, 'recovery', None) and info.get('stock') == '1.01.52':
+        operation.check_loader(session, info, before)
+        control = boot.describe(before, info['slot'])
+    else:
+        control = check_loader_target(info, before)
     if (work / 'kernel').stat().st_size > parts[44]['size'] * SECTOR:
         raise ValueError(f"FIT requires {(work / 'kernel').stat().st_size} bytes; kernel region has {parts[44]['size'] * SECTOR}")
     offset, count = squashfs_clear_extent(work / 'root', parts[45]['size'] * SECTOR)

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """One set of operation inputs, write boundaries and transactions for both UIs."""
+import hashlib
+import json
 import ipaddress
 import os
 import re
@@ -7,6 +9,8 @@ import shutil
 from pathlib import Path
 
 import backup
+import boot
+import maintenance
 import device
 import loader_update
 from images import digest
@@ -15,6 +19,7 @@ from fit import kernel_sectors
 # Fields describe possible writes. Device checks are repeated on the live session.
 WRITES = {
     'loader-update': ['p39 overlay: upper/usr/libexec/air6-boot'],
+    'selective-restore': [], 'image-write': [],
     'inspect': [], 'backup': [],
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
@@ -25,7 +30,13 @@ WRITES = {
 }
 
 
-def plan(action, params):
+def stock_inputs(action, params):
+    return action == 'selective-restore' or (action == 'image-write' and params.get('target') != 'openwrt')
+
+
+def plan(action, params, control=None, checked=False, evidence=None, statuses=None):
+    """Describe potential writes offline and exact BCAB effects when inspected."""
+    slot = 'b' if action == 'setup' else params.get('slot') if action == 'boot-slot' else None
     changes = list(WRITES[action])
     if action in ('setup', 'install') and (params.get('p45_sectors') is not None or params.get('p43_sectors') is None):
         changes.append('p46')
@@ -35,17 +46,72 @@ def plan(action, params):
         changes = []
     if action == 'fota' and params['mode'] == 'status':
         changes = []
-    target = {key: params[key] for key in ('slot', 'mode', 'current_sha256', 'target_sha256',
+    if stock_inputs(action, params):
+        changes = [f'p{n}' for n in maintenance.selection(action, params)]
+    elif action == 'image-write':
+        changes = list(WRITES['reflash'])
+    target = {key: params[key] for key in ('target', 'recovery_slot', 'slot', 'mode', 'current_sha256', 'target_sha256',
               'sha256', 'p43_sectors', 'p44_sectors', 'p45_sectors') if key in params}
     warnings = []
     if action in ('backup', 'setup', 'loader-update') and params.get('backup'):
         warnings = ['KEEP_BACKUP_PRIVATE'] + destination_warnings(params['backup'])
-    return {'warnings': warnings, 'action': action, 'target': target, 'changes': changes, 'confirmation_required': bool(changes),
-            'preserves': ['boot0/1', 'calibration', 'stock SquashFS', 'all unlisted partitions']}
+    erases = []
+    preserves = ['boot0/1', 'calibration', 'all unlisted partitions']
+    if not stock_inputs(action, params):
+        preserves.append('stock SquashFS')
+    if action == 'rollback':
+        warnings.append('P46_WILL_BE_ERASED_IF_PRESENT')
+        erases = ['OpenWrt settings', 'p44', 'p45', 'p46 if present', 'current p43 data']
+    if action in ('reflash', 'image-write') and not stock_inputs(action, params):
+        erases = ['OpenWrt settings']
+    if action == 'format-data' or stock_inputs(action, params):
+        erases = changes.copy()
+    if params.get('target') in ('p25', 'p26', 'p38', 'p39'):
+        warnings.append('MIXED_SLOT_VERSION_RISK')
+    verification = dict(sha256='not_applicable', format='not_applicable', signature='not_checked')
+    if action in ('reflash', 'setup', 'install', 'image-write', 'selective-restore'):
+        warnings.append('SIGNATURE_NOT_CHECKED')
+        if checked:
+            verification.update(sha256='verified', format='verified')
+    impact = dict(changes_boot_slot=None if slot else False, boot_slot_before=None,
+                  boot_slot_after=None, retry_reset=None if slot else [], misc_write=None)
+    if statuses:
+        changes = [name for name in changes if statuses[name] != 'unchanged']
+        erases = changes.copy()
+    if control:
+        impact = boot.impact(control, slot)
+        if slot and not impact['misc_write']:
+            changes.remove('p1 BCAB')
+        after = impact['boot_after']
+        if after['warm']['path'] == 'slot_switch_risk':
+            warnings.append('WARM_SLOT_SWITCH_RISK')
+        if action in ('boot-slot', 'reflash', 'image-write', 'loader-update', 'install'):
+            if after['openwrt_action'] != 'none':
+                warnings.append('OPENWRT_NEEDS_EXPLICIT_BOOT_SLOT_B')
+            elif after['b']['retry'] == 1:
+                warnings.append('WARM_RETRY_AT_LIMIT')
+    if slot and not control:
+        warnings.append('MAY_RESET_BOTH_RETRIES')
+    enabled = (not stock_inputs(action, params) or params['target'] in maintenance.QUALIFIED)
+    if params.get('recovery_backup') or (control and control['booted_slot'] == 'a' and
+                                         action in ('reflash', 'loader-update', 'image-write') and not stock_inputs(action, params)):
+        enabled = enabled and 'early-a' in maintenance.QUALIFIED
+    if not enabled:
+        warnings.append('DISABLED_PENDING_QUALIFICATION')
+    result = dict(action=action, enabled=enabled, partition_status=statuses or {}, target=target, targets=changes, changes=changes,
+                  confirmation_required=bool(changes), keeps=preserves, preserves=preserves,
+                  power_warning=bool(changes), erases=erases, warnings=warnings,
+                  verification=verification, reboot_required='required' if changes else 'none',
+                  selected_slot=slot, **impact)
+    # Keep private paths and device hashes out of public plan data.
+    bound = {k: v for k, v in params.items() if k not in ('preview', 'plan_digest')}
+    payload = json.dumps([bound, result, evidence], sort_keys=True, separators=(',', ':'))
+    result['plan_digest'] = hashlib.sha256(payload.encode()).hexdigest()
+    return result
 
 
 def destructive(action, params):
-    return plan(action, params)['confirmation_required']
+    return not params.get('preview') and plan(action, params)['confirmation_required']
 
 
 def public_result(value):
@@ -76,6 +142,32 @@ def normalized(action, params):
                 raise ValueError('Preview both loader versions before applying')
         if not params.get('dry_run') and not str(params.get('backup', '')).strip():
             raise ValueError('Choose a new loader backup folder')
+    if action in ('image-write', 'selective-restore'):
+        allowed = {'listen', 'advertise', 'port', 'uart', 'target', 'recovery_slot', 'backup'}
+        if stock_inputs(action, params):
+            parts = maintenance.selection(action, params)
+            if not params.get('backup') or params.get('recovery_slot') not in ('a', 'b'):
+                raise ValueError('Select a backup and confirm the healthy recovery slot')
+            if action == 'image-write':
+                allowed.add('images')
+                images = params.get('images')
+                if not isinstance(images, dict) or set(images) != {f'p{n}' for n in parts}:
+                    raise ValueError('Supply exactly the selected images')
+                for item in images.values():
+                    if not isinstance(item, dict) or set(item) != {'image', 'sha256'} or not isinstance(item['image'], str) or not item['image'] or not re.fullmatch('[0-9a-f]{64}', str(item['sha256'])):
+                        raise ValueError('Supply each image and its trusted SHA-256')
+        else:
+            allowed.update(('image', 'sha256'))
+    if action in ('loader-update', 'reflash', 'image-write'):
+        allowed.add('recovery_backup')
+    allowed.update(('preview', 'plan_digest'))
+    if params.get('preview') and (action in ('inspect', 'backup') or params.get('dry_run') or
+                                  (action == 'fota' and params.get('mode') == 'status')):
+        raise ValueError('Use the read-only action directly')
+    if type(params.get('preview', False)) is not bool:
+        raise ValueError('Invalid plan request')
+    if 'plan_digest' in params and not re.fullmatch('[0-9a-f]{64}', str(params['plan_digest'])):
+        raise ValueError('Invalid plan digest')
     if set(params) - allowed:
         raise ValueError('Unknown operation option')
     values = dict(params)
@@ -98,7 +190,7 @@ def normalized(action, params):
     port = values.setdefault('port', 0)
     if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
         raise ValueError('The transfer port must be 0 (automatic) or 1024–65535')
-    for key in ('backup', 'image', 'sha256', 'mode', 'slot', 'restore_kit'):
+    for key in ('backup', 'image', 'sha256', 'mode', 'slot', 'restore_kit', 'recovery_backup'):
         value = values.get(key, '')
         if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
             raise ValueError('Invalid ' + key)
@@ -112,7 +204,7 @@ def normalized(action, params):
         raise ValueError('Select Slot A or Slot B')
     if action in ('setup', 'backup', 'install', 'rollback') and not values.get('backup', '').strip():
         raise ValueError('Choose a backup folder')
-    if action in ('setup', 'install', 'reflash') and (not values.get('image') or not re.fullmatch('[0-9a-f]{64}', values.get('sha256', ''))):
+    if (action in ('setup', 'install', 'reflash') or (action == 'image-write' and not stock_inputs(action, values))) and (not values.get('image') or not re.fullmatch('[0-9a-f]{64}', values.get('sha256', ''))):
         raise ValueError('Choose an image and verify its trusted SHA-256 first')
     for key in ('p43_sectors', 'p45_sectors', 'p44_sectors'):
         if values.get(key) is not None and (type(values[key]) is not int or values[key] < 1 or values[key] % 8):
@@ -153,9 +245,20 @@ class Operation:
             check_space(self.backup.parent, (4 if action == 'loader-update' else 4096) * 1024**2)
         if action == 'rollback':
             check_space(work, 4096 * 1024**2)
+        self.inputs = {}
+        self.recovery = None
+        if stock_inputs(action, params):
+            maintenance.require_release(params['target'])
+            self.saved = device.checked_device_backup(self.backup)
+            parts = maintenance.selection(action, params)
+            check_space(work, sum(self.saved[0]['files'][f'p{n}.bin.gz']['raw_bytes'] for n in parts))
+            self.inputs = maintenance.prepare(self, image)
+        if 'recovery_backup' in params:
+            maintenance.require_release('early-a')
+            self.recovery = device.checked_device_backup(Path(params['recovery_backup']).expanduser())
         rows = device.runtime_manifest(runtime)
         tools = ['air6-device-agent']
-        if action in ('inspect', 'setup', 'install', 'rollback', 'format-data'):
+        if 43 in self.inputs or action in ('inspect', 'setup', 'install', 'rollback', 'format-data'):
             tools.extend(('e2fsck', 'resize2fs', 'mke2fs'))
         if action == 'loader-update' and not params.get('dry_run'):
             tools.append('e2fsck')
@@ -168,10 +271,10 @@ class Operation:
             self.saved = device.checked_device_backup(self.backup, work if action == 'rollback' else None)
             if self.saved[0]['kind'] != backup.STOCK:
                 raise ValueError('Select a pre-install stock backup. A maintenance snapshot cannot restore stock.')
-        if action in ('setup', 'install', 'reflash'):
-            self.archive = device.runtime_kit(runtime, kit if action != 'reflash' else None)
+        if action in ('setup', 'install', 'reflash') or (action == 'image-write' and not self.inputs):
+            self.archive = device.runtime_kit(runtime, kit if action in ('setup', 'install') else None)
             self.fit = device.extract_upgrade(image(params['image']), params['sha256'], work)
-            if action != 'reflash':
+            if action in ('setup', 'install'):
                 kernel_sectors(self.fit, self.sizes[2])
             if action == 'install':
                 device.plan_install_layout(self.saved[1], self.fit, work / 'root', *self.sizes)
@@ -195,14 +298,76 @@ class Operation:
         self.saved = saved, original
         device.device_install(session, self)
         finished('install')
-        result = device.device_boot_slot(session, 'b')
+        result = device.device_boot_slot(session, 'b', self.control)
         finished('slot')
         return result
 
-    def execute(self, session, confirmed=False, finished=lambda step: None):
+    def execute(self, session, confirmed=False, finished=lambda step: None, review=None, expected_control=None):
         action, p = self.action, self.params
-        if destructive(action, p) and not confirmed:
+        if not plan(action, p)['confirmation_required']:
+            return self.dispatch(session, finished)
+        info = device.call_json(session, 'info')
+        sector = session.call('read', 1, 2048, 512)[0]
+        self.control = boot.describe(sector, info['slot'])
+        if expected_control and self.control != expected_control:
+            raise ValueError('Boot state changed since inspection. Inspect again before confirming.')
+        boot.impact(self.control)
+        evidence = [info, hashlib.sha256(sector).hexdigest()]
+        if action in ('install', 'setup'):
+            device.check_loader_target(info, sector)
+            if not self.control['warm']['s00_bcab_ok']:
+                raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
+        if action in ('install', 'rollback') or self.inputs:
+            evidence.append(self.saved[0]['files'])
+        if self.inputs:
+            _, self.reviewed = maintenance.preflight(session, self, self.control)
+            evidence.append(self.reviewed)
+        elif action in ('reflash', 'image-write', 'loader-update'):
+            self.check_loader(session, info, sector)
+            if self.recovery:
+                evidence.append(self.recovery[0]['files'])
+        statuses = {f'p{n}': 'unchanged' if self.reviewed[n] == expected else 'replace'
+                    for n, (_, expected) in self.inputs.items()}
+        details = plan(action, p, self.control, True, evidence, statuses)
+        session.event({'plan': details})
+        if p.get('preview'):
+            return {'plan': details, 'device_checked': True}
+        if p.get('plan_digest') and p['plan_digest'] != details['plan_digest']:
+            raise ValueError('Device or inputs changed. Review the live plan again.')
+        if (self.inputs or self.recovery or action == 'image-write') and not p.get('plan_digest'):
+            raise ValueError('Review the live plan and supply its plan digest')
+        if review:
+            confirmed = review(details)
+        if not confirmed:
             raise PermissionError('Confirm the operation before writing')
+        if session.call('read', 1, 2048, 512)[0] != sector:
+            raise ValueError('BCAB changed since planning')
+        result = self.dispatch(session, finished)
+        expected = boot.boot_control(sector, details['selected_slot'])
+        if session.call('read', 1, 2048, 512)[0] != expected:
+            raise ValueError('BCAB readback differs from plan')
+        return dict(result, plan=details)
+
+    def check_loader(self, session, info, sector):
+        if info['slot'] != 'a':
+            if self.recovery:
+                raise ValueError('Expected the Slot A recovery shell')
+            device.check_loader_target(info, sector)
+            return
+        maintenance.require_release('early-a')
+        if info['stock'] != '1.01.52':
+            raise ValueError('Unsupported Slot A firmware')
+        if not self.recovery:
+            raise ValueError('Slot A repair requires a verified Slot B backup')
+        maintenance.guard(boot.describe(sector, info['slot']), 'a', ())
+        _, windows = device.device_layout(session)
+        maintenance.identity(session, self.recovery, windows, 'a', ())
+
+    def dispatch(self, session, finished):
+        action, p = self.action, self.params
+        if self.inputs:
+            backup.recheck(self.backup, self.saved[0])
+            return maintenance.run(session, self, self.control, self.reviewed)
         if action in ('install', 'rollback'):
             backup.recheck(self.backup, self.saved[0])
         if action == 'loader-update':
@@ -215,17 +380,18 @@ class Operation:
             return self.setup(session, finished)
         if action == 'backup':
             result = device.device_backup(session, self.backup)
-            return {'version': result['version'], 'files': len(result['files']), 'kind': result['kind']}
+            return {'version': result['version'], 'files': len(result['files']), 'kind': result['kind'],
+                    'warnings': plan(action, p)['warnings']}
         if action == 'install':
             return device.device_install(session, self)
         if action == 'rollback':
             return device.device_rollback(session, self.backup, self.runtime, self.saved, self.work)
-        if action == 'reflash':
+        if action in ('reflash', 'image-write'):
             return device.device_reflash(session, self)
         if action == 'format-data':
             return device.device_format_data(session, self.runtime)
         if action == 'boot-slot':
-            return device.device_boot_slot(session, p['slot'])
+            return device.device_boot_slot(session, p['slot'], self.control)
         if action == 'fota':
             return device.device_fota(session, p['mode'])
         raise ValueError('Unknown operation')
