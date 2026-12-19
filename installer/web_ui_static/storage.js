@@ -86,11 +86,17 @@ function renderRecoveryState(){
   const fotaText=formatFotaSummary(fota);
 
   meta.append(
-    el('span',null,el('strong',{textContent:t(inst?'installed_badge':'stock_badge')+' ('+layoutLabel+')'})),
+    el('span',null,el('strong',{textContent:t(inst?'installed_badge':st.state==='stock'?'stock_badge':'unknown')+' ('+layoutLabel+')'})),
     el('span',null,t('running_slot')+': ',el('strong',{textContent:booted?'Slot '+booted.toUpperCase()+(st.stock?' ('+st.stock+')':''):t('unknown')})),
     el('span',null,t('preferred_slot')+': ',el('strong',{textContent:pref?'Slot '+pref.toUpperCase():t('unknown')})),
     el('span',null,t('fota_status')+': ',el('strong',{textContent:fotaText}))
   );
+  if(st.overlay){
+    const loader=st.overlay.installed
+      ? (lang==='ja'?'痕跡あり（キット一致未確認）':'Detected (kit match unchecked)')
+      : (lang==='ja'?'未検出':'Not detected');
+    meta.append(el('span',null,(lang==='ja'?'ローダー':'Loader')+': ',el('strong',{textContent:loader})));
+  }
   top.append(meta,acts);
   panel.append(top);
 
@@ -127,6 +133,7 @@ function slotContentLabel(slot,st){
     if(st.slot==='a'&&st.stock)return (lang==='ja'?'純正 ':'Stock ')+st.stock;
     return t('slot_stock_a');
   }
+  if(st.state==='incomplete')return t('slot_unknown');
   if(st.state==='installed')return t('slot_openwrt_b');
   if(st.slot==='b'&&st.stock)return (lang==='ja'?'純正 ':'Stock ')+st.stock;
   return t('slot_stock_b');

@@ -138,6 +138,11 @@ class Policy(unittest.TestCase):
             self.assertEqual(value, maintenance.digest(staged))
             self.assertEqual(staged.read_bytes(), src.read_bytes().ljust(8192, bytes(1)))
 
+    def test_setup_requires_qualified_boot_control(self):
+        for action in ('setup', 'install'):
+            with self.assertRaisesRegex(ValueError, 'boot-slot'):
+                operations.plan(action, {}, boot.describe(self.sector, 'b'))
+
     def test_plan_and_late_change(self):
         state = boot.describe(self.sector, 'b')
         rearm = operations.plan('boot-slot', dict(slot='b'), state)

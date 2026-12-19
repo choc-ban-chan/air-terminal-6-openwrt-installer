@@ -33,6 +33,7 @@ function isStock43SlotB(st){
 }
 
 function isQualifiedStockForSetup(st){
+  if(typeof st?.setup_allowed==='boolean')return st.setup_allowed;
   if(!isStock43SlotB(st))return false;
   const bc=st.boot_control;
   return !!(bc&&bc.supported&&bc.warm&&bc.warm.s00_bcab_ok);

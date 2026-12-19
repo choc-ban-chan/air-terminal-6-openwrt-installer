@@ -54,7 +54,25 @@ def check_public_parts(session, parts):
             raise ValueError('public partition geometry differs from GPT')
 
 
-def device_layout(session):
+def layout_kind(windows):
+    try:
+        if max(windows.parts, default=0) <= 43:
+            installer_layout(windows, installed=False)
+            if windows.parts[43].get('attrs'):
+                return 'custom'
+            return 'stock_43'
+        installed_layout(windows)
+        return 'openwrt_46' if 46 in windows.parts else 'openwrt_45'
+    except ValueError:
+        return 'custom'
+
+
+def check_layout(windows):
+    if layout_kind(windows) == 'custom':
+        raise ValueError('Custom partition layout. Stop writes and review dedicated GPT recovery.')
+
+
+def device_layout(session, *, inspect_only=False):
     info = call_json(session, 'info')
     windows = disk_windows(session, info['bytes'])
     parts = windows.parts
@@ -62,12 +80,26 @@ def device_layout(session):
         raise ValueError('stock GPT must contain every protected p1..p42 partition')
     check_public_parts(session, parts)
     backup.inventory(parts)
-    installer_layout(windows, installed=max(parts) > 43)
+    if not inspect_only:
+        check_layout(windows)
     return info, windows
 
 
+def supported_b(info):
+    return (info.get('slot'), info.get('stock'), info.get('kernel')) == ('b', '1.01.46', '5.4.238')
+
+
+def install_control(control):
+    return control['booted_slot'] == 'b' and control['supported'] and control['warm']['s00_bcab_ok']
+
+
+def setup_allowed(state):
+    return (supported_b(state) and state['layout_kind'] == 'stock_43' and state['state'] == 'stock'
+            and install_control(state['boot_control']))
+
+
 def check_loader_target(info, sector):
-    if info.get('slot') != 'b' or info.get('stock') != '1.01.46' or info.get('kernel') != '5.4.238':
+    if not supported_b(info):
         raise ValueError('Installation requires the Slot B early shell on stock 1.01.46 with Linux 5.4.238')
     control = boot.describe(sector, info['slot'])
     if not control['supported']:
@@ -81,24 +113,32 @@ def p43_usage(session, runtime=None):
 
 
 def device_state(session, require_slot_b, for_install):
-    info, windows = device_layout(session)
+    info, windows = device_layout(session, inspect_only=not for_install)
     parts = windows.parts
     misc = boot_control(session.call('read', 1, 2048, 512)[0])
     if for_install:
         check_loader_target(info, misc)
     control = boot.describe(misc, info['slot'])
-    if require_slot_b and not control['warm']['s00_bcab_ok']:
+    if require_slot_b and not install_control(control):
         raise ValueError('Slot B boot-control profile is not qualified')
     overlay = call_json(session, 'overlay-probe')
+    kind = layout_kind(windows)
+    state = 'incomplete'
+    if kind == 'stock_43' and not overlay['installed']:
+        state = 'stock'
+    elif kind.startswith('openwrt_') and overlay['installed']:
+        state = 'installed'
     return dict(info, partitions=parts, protected={}, overlay=overlay, boot_control=control,
-                state='installed' if overlay['installed'] else 'stock',
+                state=state, layout_kind=kind, loader_match=None,
                 gpt_front_sha256=hashlib.sha256(windows.front).hexdigest(),
                 gpt_back_sha256=hashlib.sha256(windows.back).hexdigest()), windows
 
 
 def device_inspect(session, runtime=None, require_slot_b=True, *, for_install=False):
     state, _ = device_state(session, require_slot_b, for_install)
-    state['p43_usage'] = p43_usage(session, runtime)
+    state['setup_allowed'] = setup_allowed(state)
+    if state['layout_kind'] != 'custom':
+        state['p43_usage'] = p43_usage(session, runtime)
     return state
 
 
@@ -126,7 +166,7 @@ def device_backup(session, directory, runtime=None):
     counter = session.call('write-count')[0]
     state, windows = device_state(session, False, False)
     installed = max(windows.parts) > 43
-    installer_layout(windows, installed)
+    check_layout(windows)
     sizes = backup.inventory(windows.parts)
     state['partitions'] = {str(n): p for n, p in windows.parts.items()}
     state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
@@ -671,7 +711,7 @@ def edit_fota(session, slot, data, config, desired, saved=None):
 def device_fota(session, mode='status'):
     if mode not in ('status', 'disable', 'enable'):
         raise ValueError('invalid FOTA mode')
-    info, windows = device_layout(session)
+    info, windows = device_layout(session, inspect_only=mode == 'status')
     if windows.parts[26]['name'] != 'rootfs_a':
         raise ValueError('expected p26 rootfs_a')
     # Parse both files before authorizing either change.

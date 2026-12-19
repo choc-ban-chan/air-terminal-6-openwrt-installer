@@ -181,13 +181,15 @@ class App:
 
     def describe(self, action, params):
         with self.lock:
+            inspection = self.snapshot['inspection'] if self.snapshot else {}
+            if action in ('setup', 'install') and inspection and not device.setup_allowed(inspection):
+                raise ApiError('Inspect qualified stock Slot B and review boot-slot separately', 409)
             if 'plan_digest' in params:
                 key = fingerprint(action, params)
                 for job in reversed(self.jobs.values()):
                     if job['status'] == 'complete' and job.get('_review') == key:
                         return job['result']['plan']
                 raise ApiError('Run a live preview with these inputs in this session', 409)
-            inspection = self.snapshot['inspection'] if self.snapshot else {}
             control = inspection.get('boot_control')
             if not control or 'supported' not in control or not destructive(action, params):
                 control = None
@@ -199,6 +201,8 @@ class App:
             raise ApiError('This operation does not need a confirmation')
         with self.lock:
             details = self.describe(action, params)
+            if action == 'setup' and not self.snapshot:
+                raise ApiError('Check a stock device first', 409)
             if action in ('boot-slot', 'reflash', 'image-write', 'setup') and not details.get('boot_before') and not params.get('plan_digest'):
                 raise ApiError('Inspect boot control before confirming', 409)
             if requires_live_plan(action, params) and 'plan_digest' not in params:
@@ -220,7 +224,7 @@ class App:
                 record = self.confirmations.pop(confirmation, None) if isinstance(confirmation, str) else None
                 if not record or record[1] < time.monotonic() or not hmac.compare_digest(record[0], fingerprint(action, params)):
                     raise ApiError('Confirm this exact operation before continuing', 403)
-            if action == 'setup' and (not self.snapshot or self.snapshot['inspection']['state'] != 'stock'):
+            if action == 'setup' and (not self.snapshot or not device.setup_allowed(self.snapshot['inspection'])):
                 raise ApiError('Check a stock device first', 409)
             if params.get('wizard'):
                 if action in ('backup', 'install') and not self.snapshot:

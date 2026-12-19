@@ -355,6 +355,16 @@ class DeviceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             boot_control(bytes(original), 'c')
 
+    def test_custom_label_blocks_writes_even_without_loader(self):
+        stock = windows(7667712 * 512, 1464384, 6203264)
+        self.assertEqual(device.layout_kind(stock), 'stock_43')
+        disk = stock.split(131072)
+        self.assertEqual(device.layout_kind(disk), 'openwrt_45')
+        disk.parts[44]['name'] = 'different'
+        self.assertEqual(device.layout_kind(disk), 'custom')
+        with self.assertRaisesRegex(ValueError, 'Custom'):
+            device.check_layout(disk)
+
     def test_reflash_layout_and_clear_bounds(self):
         installed = windows(7667712 * 512, 1464384, 6203264).split(131072)
         self.assertEqual(installed_layout(installed)[44]['size'], 131072)

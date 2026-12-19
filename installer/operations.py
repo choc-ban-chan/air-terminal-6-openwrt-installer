@@ -90,6 +90,8 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         changes = [name for name in changes if statuses[name] != 'unchanged']
         erases = changes.copy()
     if control:
+        if action in ('setup', 'install') and not device.install_control(control):
+            raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
         impact = boot.impact(control, slot)
         if slot and not impact['misc_write']:
             changes.remove('p1 BCAB')
@@ -379,8 +381,8 @@ class Operation:
         evidence.append(hashlib.sha256(windows.front + windows.back).hexdigest())
         if action in ('install', 'setup'):
             device.check_loader_target(info, sector)
-            if not self.control['warm']['s00_bcab_ok']:
-                raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
+            if device.layout_kind(windows) != 'stock_43' or device.call_json(session, 'overlay-probe')['installed']:
+                raise ValueError('A stock layout without an existing loader is required')
         if action == 'rollback':
             device.check_rollback_layout(self.saved[1], windows)
         if action in ('install', 'rollback') or self.inputs:
@@ -444,7 +446,6 @@ class Operation:
             return loader_update.run(session, self)
         if action == 'inspect':
             state = device.device_inspect(session, self.runtime, require_slot_b=False)
-            state['layout_kind'] = {43: 'stock_43', 45: 'openwrt_45', 46: 'openwrt_46'}.get(max(state['partitions']), 'custom')
             return {'inspection': state, 'fota': device.device_fota(session)}
         if action == 'setup':
             return self.setup(session, finished)

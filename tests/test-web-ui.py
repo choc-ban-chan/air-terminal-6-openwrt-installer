@@ -39,6 +39,8 @@ class FakeSession:
     def call(self, op, *args):
         if op == 'info':
             return b'{"slot":"b","stock":"1.01.46","kernel":"5.4.238","bytes":512}', None
+        if op == 'overlay-probe':
+            return b'{"installed":false}', None
         assert op == 'read'
         return bytes.fromhex('0000000042434142010200000e000100000f0001').ljust(512, b'\0'), None
     def bootstrap(self, address):
@@ -52,7 +54,8 @@ class FakeSession:
 def stock_snapshot():
     session = FakeSession(None, None, None, None)
     control = web_ui.device.boot.describe(session.call('read')[0], 'b')
-    return {'inspection': {'state': 'stock', 'boot_control': control}}
+    return {'inspection': {'state': 'stock', 'boot_control': control, 'layout_kind': 'stock_43',
+                           'slot': 'b', 'stock': '1.01.46', 'kernel': '5.4.238'}}
 
 
 class BrowserScriptTest(unittest.TestCase):
@@ -275,7 +278,7 @@ class WebTest(unittest.TestCase):
         sector=bytearray(512);sector[4:12]=b'BCAB\x01\x02\0\0'
         sector[12:15]=bytes((15,0,1));sector[17:20]=bytes((14,0,1))
         session=Mock();session.call.return_value=(bytes(sector),None)
-        with patch.object(web_ui.device,'device_layout',return_value=({'bytes':512,'slot':'a'},SimpleNamespace(parts={},front=b"front",back=b"back"))), \
+        with patch.object(web_ui.device,'device_layout',return_value=({'bytes':512,'slot':'a'},SimpleNamespace(total=512,parts={},front=b"front",back=b"back"))), \
              patch.object(web_ui.device,'call_json',return_value={'installed':False}), \
              patch.object(web_ui.device,'partition_hashes',return_value={}), \
              patch.object(web_ui.device,'p43_usage',return_value={}):
@@ -321,6 +324,7 @@ class WebTest(unittest.TestCase):
                 calls.slot.return_value = {'slot': 'b'}
                 with patch.object(web_ui, 'Session', FakeSession), \
                      patch.object(web_ui.device, 'disk_windows', return_value=SimpleNamespace(front=b'f',back=b'b')), \
+                     patch.object(web_ui.device, 'layout_kind', return_value='stock_43'), \
                      patch.object(web_ui.device, 'runtime_kit'), patch('backup.recheck'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
                      patch.object(web_ui.device, 'device_inspect', return_value=state), \
                      patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \
