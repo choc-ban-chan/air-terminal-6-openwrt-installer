@@ -125,7 +125,7 @@ function setupImpactData(params,planObj){
   const fotaNote=params.prevent_updates?(isJa?'、純正自動更新のブロック':' and stock auto-update blocking'):'';
   return {
     change:isJa
-      ? '導入前の標準バックアップを「'+params.backup+'」へ保存した後'+fotaNote+'、'+lay+' 構成で OpenWrt と起動ローダーを導入し、Slot B を次回起動先に設定します。'
+      ? '導入前の標準バックアップを「'+params.backup+'」へ保存した後'+fotaNote+'、'+lay+'構成で OpenWrt と起動ローダーを導入し、Slot B を次回起動先に設定します。'
       : 'Saves the pre-install stock backup to "'+params.backup+'"'+fotaNote+', installs OpenWrt and the boot loader ('+lay+'), and prepares Slot B for next boot.',
     keep:isJa
       ? '純正ファームウェア保護部（Slot A・boot0/1・校正データ）、個体情報、PC に保存したバックアップ。'
@@ -167,7 +167,7 @@ async function renderWizReview(){
     [t('review_kernel'),exactCapacity(params.p44_sectors*512)],
     [t('review_stock_p43'),exactCapacity(params.p43_sectors*512)],
     [t('review_backup'),params.backup],
-    [t('review_fota'),params.prevent_updates?t('on'):t('off')]
+    [t('review_fota'),params.prevent_updates?t('fota_opt_block'):t('fota_opt_keep')]
   ];
   for(const [k,v] of rows){
     sum.append(el('dt',{textContent:k}),el('dd',{textContent:v}));

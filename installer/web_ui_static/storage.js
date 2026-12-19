@@ -162,8 +162,10 @@ function buildSlotStrip(st,bc){
       ),
       el('div',{className:'slot-det'},t('detected')+': ',el('strong',{textContent:slotContentLabel(slot,st)})),
       el('div',{className:'slot-det'},
-        t('bcab_retry_lbl')+': ',el('strong',{textContent:String(info.retry)}),
-        ' · '+t('bcab_prio_lbl')+': ',el('strong',{textContent:String(info.priority)}),
+        t('bcab_retry_lbl')+': ',el('strong',{textContent:String(info.retry)})
+      ),
+      el('div',{className:'slot-det'},
+        t('bcab_prio_lbl')+': ',el('strong',{textContent:String(info.priority)}),
         ' · '+t('bcab_succ_lbl')+': ',el('strong',{textContent:String(info.success)})
       )
     );

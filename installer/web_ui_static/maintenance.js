@@ -392,14 +392,17 @@ function actionImpactData(id,planObj){
   }
   if(id==='boot-slot'){
     const targetName='Slot '+actState.bootSlot.toUpperCase();
-    const isNoop=planObj?.boot_before&&!planObj.misc_write;
-    const isRearm=planObj?.boot_before&&planObj.misc_write&&!planObj.changes_boot_slot;
+    const samePref=bc&&bc.preferred_slot===actState.bootSlot;
+    const targetRetry=bc&&bc[actState.bootSlot]?bc[actState.bootSlot].retry:0;
+    const isNoop=planObj?.boot_before?!planObj.misc_write:(samePref&&targetRetry===0);
+    const isRearm=planObj?.boot_before?(planObj.misc_write&&!planObj.changes_boot_slot):(samePref&&targetRetry>0);
     const resets=(planObj?.retry_reset||[]).map(s=>'Slot '+s.toUpperCase()).join(', ');
+    const rearmLabel=resets||targetName;
     return {
       change:isNoop
         ? t('slot_noop_note')
         : isRearm
-          ? (isJa?targetName+' を優先維持したまま、未完了起動回数（'+resets+'）を 0 にリセットします。':'Keeps '+targetName+' preferred and resets unfinished attempt counter(s) ('+resets+') to 0.')
+          ? (isJa?targetName+' を優先維持したまま、未完了起動回数（'+rearmLabel+'）を 0 にリセットします。':'Keeps '+targetName+' preferred and resets unfinished attempt counter(s) ('+rearmLabel+') to 0.')
           : (isJa?'次回優先スロットを '+prefStr+' から '+targetName+' へ変更します'+(resets?'（未完了起動回数リセット: '+resets+'）':'')+'。':'Changes preferred next boot slot from '+prefStr+' to '+targetName+(resets?' (resets attempts: '+resets+')':'')+'.'),
       keep:isJa?'すべてのファームウェア・設定・ユーザーデータ。':'All firmware, settings, and user data.',
       erase:t('imp_none'),
@@ -646,7 +649,7 @@ function buildActionSetupControls(id){
       el('p',{className:'hint',textContent:t('recovery_slot_hint')})
     ));
 
-    const tgtField=el('div',{className:'field'},el('label',{textContent:t('selective_target_lbl')}));
+    const tgtField=el('div',{className:'field mt8'},el('label',{textContent:t('selective_target_lbl')}));
     for(const grp of SELECTIVE_GROUPS){
       const gDiv=el('div',{className:'part-group'},el('div',{className:'part-group-title',textContent:t(grp.titleKey)}));
       for(const item of grp.items){
