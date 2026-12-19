@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Shared Air6 sysupgrade package validation for device and offline installs."""
-import re
+import hashlib
 import shutil
 import tarfile
+import tempfile
 
-from images import MIB, digest, regular
+from images import MIB, regular
 from storage import FIRST, LAST, SECTOR, check_rootfs
 from fit import MAX_FIT, inspect_file, align_up
 from storage import OVERLAY_MIN
@@ -56,11 +57,8 @@ def check_boot_profile(board):
                 raise ValueError('Use an Air6 image that reads the PCIe revision directly from the SoC')
 
 
-def _extract_upgrade(package, expected, work):
-    regular(package)
-    if not re.fullmatch('[0-9a-f]{64}', expected) or digest(package) != expected:
-        raise ValueError('sysupgrade digest differs')
-    with tarfile.open(package, 'r:') as archive:
+def _extract_upgrade(package, work):
+    with tarfile.open(fileobj=package, mode='r:') as archive:
         names = archive.getnames()
         if len(names) != len(set(names)) or set(names) != {MEMBER, MEMBER + '/CONTROL', MEMBER + '/kernel', MEMBER + '/root'} or \
                 not archive.getmember(MEMBER).isdir():
@@ -84,6 +82,17 @@ def _extract_upgrade(package, expected, work):
 
 def extract_upgrade(package, expected, work):
     try:
-        return _extract_upgrade(package, expected, work)
+        regular(package)
+        # Include any trailer after the tar end marker in the approved bytes.
+        value = hashlib.sha256()
+        with tempfile.TemporaryFile(dir=work) as copy:
+            with open(package, 'rb') as source:
+                while block := source.read(MIB):
+                    copy.write(block)
+                    value.update(block)
+            if value.hexdigest() != expected:
+                raise ValueError('sysupgrade digest differs')
+            copy.seek(0)
+            return _extract_upgrade(copy, work)
     except (tarfile.TarError, EOFError) as error:
         raise ValueError('invalid or truncated OpenWrt sysupgrade archive') from error

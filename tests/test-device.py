@@ -400,7 +400,22 @@ class DeviceTest(unittest.TestCase):
                 return path, hashlib.sha256(path.read_bytes()).hexdigest()
             package_path, checksum = package(b'BOARD=softbank_air-terminal-6\n')
             target = work / 'good'; target.mkdir()
-            extract_upgrade(package_path, checksum, target)
+            original_open = tarfile.open
+            replacement = work / 'replacement'
+            replacement.write_bytes(package_path.read_bytes().replace(b'hsqs', b'bad!'))
+
+            def replace_input(*args, **kwargs):
+                replacement.replace(package_path)
+                return original_open(*args, **kwargs)
+
+            with patch.object(tarfile, 'open', replace_input):
+                extract_upgrade(package_path, checksum, target)
+            self.assertEqual((target / 'root').read_bytes(), root_header)
+            path, checksum = package(b'BOARD=softbank_air-terminal-6\n')
+            with path.open('ab') as stream:
+                stream.write(b'changed trailer')
+            with self.assertRaisesRegex(ValueError, 'digest'):
+                extract_upgrade(path, checksum, work)
             for prop, other, message in ((b'chosen', b'unused', 'chosen'),
                                          (b'mediatek,chipid', b'mediatek,absent', 'PCIe'),
                                          (b'nvmem-cells', b'nvmem-other', 'USB')):
