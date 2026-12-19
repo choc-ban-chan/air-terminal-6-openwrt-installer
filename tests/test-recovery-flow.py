@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-"""Isolated ARM64 test only. Requires a qualification build and synthetic disk."""
+"""Isolated ARM64 test only. Requires the packaged runtime and a synthetic disk."""
 import argparse
 import gzip
 import importlib.util
@@ -21,7 +21,7 @@ def main(args, work):
     with fixture.flow.installer.loop(disk) as loop:
         def call(action, *options, expected=0):
             output = fixture.device_session('device-' + action, loop, work, args, expected=expected,
-                                            extra=['--fixture-recovery', *options])
+                                            extra=options)
             if not expected:
                 return json.loads(output.splitlines()[-1])['result']
 
@@ -46,10 +46,14 @@ def main(args, work):
             args.early_a = running == 'a'
             common = ['--target', target, '--recovery-slot', running, '--backup', backup]
             result = call('selective-restore', *common, '--live-plan')
+            assert result['plan']['enabled'] and result['plan']['live_plan_required']
             token = result['plan']['plan_digest']
             good = digest(disk)
             assert set(call('selective-restore', *common, '--plan-digest', token)['partitions'].values()) == {'unchanged'}
+            call('selective-restore', *common, expected=1)
             write(root, b'broken')
+            call('selective-restore', '--target', f'p{boot}', '--recovery-slot', running,
+                 '--backup', backup, '--live-plan', expected=1)
             write(boot, b'broken')
             damaged = digest(disk)
             call('selective-restore', *common, '--plan-digest', token, expected=1)
@@ -69,6 +73,7 @@ def main(args, work):
                 path.write_bytes(gzip.decompress((backup / name).read_bytes()))
                 images.extend(['--part', path.name, path, saved[name]['raw_sha256']])
             write(boot, b'broken')
+            call('image-write', *common, *images[:-1], '0'*64, '--live-plan', expected=1)
             preview = call('image-write', *common, *images, '--live-plan')['plan']
             assert preview['partition_status'][f'p{root}'] == 'unchanged'
             call('image-write', *common, *images, '--plan-digest', preview['plan_digest'])

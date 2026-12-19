@@ -469,8 +469,31 @@ static void commit_extent(int fd, int input, uint64_t received, uint64_t offset,
 	close(fd);
 }
 
-#ifdef AIR6_RECOVERY_TEST
-/* Qualification build only. Never widen the ordinary write or restore39 commands. */
+/* guard() has already verified the PID 1 shell and read-only stock root. */
+static void require_recovery_shell(const struct stock_identity *id)
+{
+	if (id->slot == 'b' && !strcmp(id->stock, "1.01.46") && !strcmp(id->kernel, "5.4.238"))
+		return;
+	if (id->slot != 'a' || strcmp(id->stock, "1.01.52"))
+		fail("unsupported stock recovery shell");
+}
+
+static void require_preferred_root(const struct stock_identity *id)
+{
+	uint64_t size;
+	unsigned char record[20];
+	int misc = device(1, O_RDONLY, &size);
+	unsigned int active = id->slot == 'a' ? 12 : 17;
+	unsigned int other = id->slot == 'a' ? 17 : 12;
+	if (pread(misc, record, sizeof(record), 2048) != sizeof(record) ||
+	    memcmp(record, "\0\0\0\0BCAB\1\2\0\0", 12) || record[active] != 15 ||
+	    record[other] != 14 || record[active + 1] >= 3 || record[other + 1] > 3 ||
+	    record[14] != 1 || record[19] != 1 || record[15] || record[16])
+		fail("unsafe recovery boot control");
+	close(misc);
+}
+
+/* Keep full partition recovery separate from the overlay and payload writers. */
 static void restore_part(const struct stock_identity *id, char **fields, char actual[65])
 {
 	uint64_t part = number(fields[2]), length = number(fields[3]), size, start, sectors;
@@ -485,16 +508,8 @@ static void restore_part(const struct stock_identity *id, char **fields, char ac
 	if (!label || !gpt_entry(part, &start, &sectors, name) || strcmp(label, name) ||
 	    !length || length % 4096 || length / 512 != sectors)
 		fail("unsupported recovery target");
-	unsigned char record[20];
-	int misc = device(1, O_RDONLY, &size);
-	unsigned int active = id->slot == 'a' ? 12 : 17;
-	unsigned int other = id->slot == 'a' ? 17 : 12;
-	if (pread(misc, record, sizeof(record), 2048) != sizeof(record) ||
-	    memcmp(record, "\0\0\0\0BCAB\1\2\0\0", 12) || record[active] != 15 ||
-	    record[other] != 14 || record[active + 1] >= 3 || record[other + 1] > 3 ||
-	    record[14] != 1 || record[19] != 1 || record[15] || record[16])
-		fail("unsafe recovery boot control");
-	close(misc);
+	require_recovery_shell(id);
+	require_preferred_root(id);
 	int fd = device(part, O_RDWR | O_EXCL, &size);
 	if (length != size) fail("expected full recovery image");
 	extent_hash(fd, 0, size, before);
@@ -505,7 +520,6 @@ static void restore_part(const struct stock_identity *id, char **fields, char ac
 	int input = get(path, &received);
 	commit_extent(fd, input, received, 0, length, fields[5], actual);
 }
-#endif
 
 static void write_device(unsigned int part, uint64_t offset, uint64_t length,
 			 const char *resource, const char *expected, char actual[65], bool restore39)
@@ -1310,10 +1324,8 @@ int main(int argc, char **argv)
 			signal(SIGHUP, SIG_IGN);
 			signal(SIGINT, SIG_IGN);
 			authorized = true;
-#ifdef AIR6_RECOVERY_TEST
 		} else if (!strcmp(op, "restore-part") && count == 7) {
 			restore_part(&identity, fields, answer);
-#endif
 		} else if (!strcmp(op, "stage") && count == 6) {
 			if (strcmp(fields[2], "e2fsck") && strcmp(fields[2], "resize2fs") && strcmp(fields[2], "mke2fs") && strcmp(fields[2], "kit.tar") && strcmp(fields[2], "kernel.fit")) fail("invalid staged asset");
 			uint64_t size = number(fields[3]); if (size > (!strcmp(fields[2], "kernel.fit") ? 256 : 16) * CHUNK) fail("staged asset too large");
@@ -1326,13 +1338,9 @@ int main(int argc, char **argv)
 				if (!same_loader("kit", true)) fail("invalid extracted loader kit");
 			}
 		} else if ((!strcmp(op, "loader-export") || !strcmp(op, "loader-update")) && count == 2) {
-			bool qualified = identity.slot == 'b' && !strcmp(identity.stock, "1.01.46") &&
-					 !strcmp(identity.kernel, "5.4.238");
-#ifdef AIR6_RECOVERY_TEST
-			qualified |= identity.slot == 'a' && !strcmp(identity.stock, "1.01.52");
-#endif
-			if (!qualified || !same_loader("kit", true))
-				fail("requires matching kit and qualified stock shell");
+			require_recovery_shell(&identity);
+			if (identity.slot == 'a') require_preferred_root(&identity);
+			if (!same_loader("kit", true)) fail("requires matching loader kit");
 			if (!strcmp(op, "loader-export")) {
 				export_loader(id);
 				current_id = NULL;
@@ -1340,9 +1348,8 @@ int main(int argc, char **argv)
 			}
 			update_loader(answer);
 		} else if (!strcmp(op, "invalidate-kernel") && count == 2) {
-#ifndef AIR6_RECOVERY_TEST
-			if (identity.slot != 'b') fail("payload updates require stock B");
-#endif
+			require_recovery_shell(&identity);
+			if (identity.slot == 'a') require_preferred_root(&identity);
 			invalidate_kernel();
         } else if (!strcmp(op, "write") && count == 7) {
 			write_device((unsigned int)number(fields[2]), number(fields[3]), number(fields[4]), fields[6], fields[5], answer, false);

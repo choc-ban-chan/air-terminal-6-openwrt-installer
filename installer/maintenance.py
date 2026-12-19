@@ -11,8 +11,6 @@ from images import SECTOR, digest, regular
 GROUPS = {'b': (39, 38), 'a': (26, 25), 'data': (43,)}
 TARGETS = {f'p{n}': (n,) for pair in GROUPS.values() for n in pair}
 TARGETS.update({'slot-a': GROUPS['a'], 'slot-b': GROUPS['b']})
-# Hardware qualification is separate from the VM exercise. No request can enable it.
-QUALIFIED = frozenset()
 
 
 def selection(action, params):
@@ -20,11 +18,6 @@ def selection(action, params):
     if not isinstance(target, str) or target not in TARGETS or (action == 'image-write' and target == 'p43'):
         raise ValueError('Unsupported target or combination. GPT recovery is a separate operation.')
     return TARGETS[target]
-
-
-def require_release(target):
-    if target not in QUALIFIED:
-        raise ValueError('This recovery path is disabled pending hardware qualification')
 
 
 def check_format(part, path, row):
@@ -133,7 +126,8 @@ def preflight(session, operation, control):
     targets = operation.inputs
     guard(control, operation.params['recovery_slot'], targets)
     info, windows = device.device_layout(session)
-    if info['stock'] != {'a': '1.01.52', 'b': '1.01.46'}[info['slot']]:
+    if info['stock'] != {'a': '1.01.52', 'b': '1.01.46'}[info['slot']] or (
+            info['slot'] == 'b' and info['kernel'] != '5.4.238'):
         raise ValueError('Unsupported recovery firmware')
     if info['slot'] != control['booted_slot']:
         raise ValueError('Running slot changed')

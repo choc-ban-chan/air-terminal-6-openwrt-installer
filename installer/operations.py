@@ -34,6 +34,11 @@ def stock_inputs(action, params):
     return action == 'selective-restore' or (action == 'image-write' and params.get('target') != 'openwrt')
 
 
+def requires_live_plan(action, params):
+    return not params.get('dry_run') and (
+        action in ('image-write', 'selective-restore') or 'recovery_backup' in params)
+
+
 def plan(action, params, control=None, checked=False, evidence=None, statuses=None):
     """Describe potential writes offline and exact BCAB effects when inspected."""
     slot = 'b' if action == 'setup' else params.get('slot') if action == 'boot-slot' else None
@@ -94,13 +99,17 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
                 warnings.append('WARM_RETRY_AT_LIMIT')
     if slot and not control:
         warnings.append('MAY_RESET_BOTH_RETRIES')
-    enabled = (not stock_inputs(action, params) or params['target'] in maintenance.QUALIFIED)
-    if params.get('recovery_backup') or (control and control['booted_slot'] == 'a' and
-                                         action in ('reflash', 'loader-update', 'image-write') and not stock_inputs(action, params)):
-        enabled = enabled and 'early-a' in maintenance.QUALIFIED
-    if not enabled:
-        warnings.append('DISABLED_PENDING_QUALIFICATION')
-    result = dict(action=action, enabled=enabled, partition_status=statuses or {}, target=target, targets=changes, changes=changes,
+    if control and stock_inputs(action, params):
+        maintenance.guard(control, params['recovery_slot'], maintenance.selection(action, params))
+    elif control and action in ('reflash', 'image-write', 'loader-update'):
+        if control['booted_slot'] == 'a':
+            if not params.get('recovery_backup'):
+                raise ValueError('Slot A repair requires a verified Slot B backup')
+            maintenance.guard(control, 'a', ())
+        elif params.get('recovery_backup'):
+            raise ValueError('Expected the Slot A recovery shell')
+    result = dict(action=action, enabled=True, live_plan_required=requires_live_plan(action, params),
+                  partition_status=statuses or {}, target=target, targets=changes, changes=changes,
                   confirmation_required=bool(changes) or bool(slot), keeps=preserves, preserves=preserves,
                   power_warning=bool(changes), erases=erases, warnings=warnings,
                   verification=verification, reboot_required='required' if changes else 'none',
@@ -172,8 +181,10 @@ def normalized(action, params):
         allowed = {'listen', 'advertise', 'port', 'uart', 'target', 'recovery_slot', 'backup'}
         if stock_inputs(action, params):
             parts = maintenance.selection(action, params)
-            if not params.get('backup') or params.get('recovery_slot') not in ('a', 'b'):
+            if not isinstance(params.get('backup'), str) or not params['backup'].strip() or params.get('recovery_slot') not in ('a', 'b'):
                 raise ValueError('Select a backup and confirm the healthy recovery slot')
+            if set(parts).intersection(maintenance.GROUPS[params['recovery_slot']]):
+                raise ValueError('Cannot overwrite the confirmed recovery slot')
             if action == 'image-write':
                 allowed.add('images')
                 images = params.get('images')
@@ -229,6 +240,8 @@ def normalized(action, params):
         value = values.get(key, '')
         if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
             raise ValueError('Invalid ' + key)
+    if 'recovery_backup' in values and not values['recovery_backup'].strip():
+        raise ValueError('Select a Slot B recovery backup')
     if action == 'setup' and type(values.get('prevent_updates')) is not bool:
         raise ValueError('Select the automatic update setting')
     if values.get('skip_backup', False) is not False:
@@ -283,13 +296,11 @@ class Operation:
         self.inputs = {}
         self.recovery = None
         if stock_inputs(action, params):
-            maintenance.require_release(params['target'])
             self.saved = device.checked_device_backup(self.backup)
             parts = maintenance.selection(action, params)
             check_space(work, sum(self.saved[0]['files'][f'p{n}.bin.gz']['raw_bytes'] for n in parts))
             self.inputs = maintenance.prepare(self, image)
         if 'recovery_backup' in params:
-            maintenance.require_release('early-a')
             self.recovery = device.checked_device_backup(Path(params['recovery_backup']).expanduser())
         rows = device.runtime_manifest(runtime)
         tools = ['air6-device-agent']
@@ -373,7 +384,7 @@ class Operation:
             return {'plan': details, 'device_checked': True}
         if p.get('plan_digest') and p['plan_digest'] != details['plan_digest']:
             raise ValueError('Device or inputs changed. Review the live plan again.')
-        if (self.inputs or self.recovery or action == 'image-write') and not p.get('plan_digest'):
+        if requires_live_plan(action, p) and not p.get('plan_digest'):
             raise ValueError('Review the live plan and supply its plan digest')
         if review:
             confirmed = review(details)
@@ -396,7 +407,6 @@ class Operation:
                 raise ValueError('Expected the Slot A recovery shell')
             device.check_loader_target(info, sector)
             return
-        maintenance.require_release('early-a')
         if info['stock'] != '1.01.52':
             raise ValueError('Unsupported Slot A firmware')
         if not self.recovery:

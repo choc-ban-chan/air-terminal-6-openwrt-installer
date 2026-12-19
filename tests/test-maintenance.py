@@ -16,7 +16,7 @@ import operations
 class Policy(unittest.TestCase):
     sector = bytes.fromhex('0000000042434142010200000e000100000f0201').ljust(512, b'\0')
 
-    def test_disabled_targets_and_allowlist(self):
+    def test_targets_and_allowlist(self):
         for n in range(1, 47):
             key = f'p{n}'
             for action in ('selective-restore', 'image-write'):
@@ -25,10 +25,24 @@ class Policy(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         maintenance.selection(action, dict(target=key))
-                self.assertNotIn(key, maintenance.QUALIFIED)
-        for key in ('boot0', 'boot1', 'gpt', 'slot-a', 'slot-b', 'early-a', 'p39-loader'):
+        for key in ('boot0', 'boot1', 'gpt', 'early-a', 'p39-loader'):
             with self.assertRaises(ValueError):
-                maintenance.require_release(key)
+                maintenance.selection('image-write', dict(target=key))
+
+    def test_recovery_planning(self):
+        for running, target in [('a', 'slot-b'), ('b', 'slot-a')]:
+            state = boot.describe(boot.boot_control(self.sector, running), running)
+            params = dict(listen='127.0.0.1', target=target, recovery_slot=running, backup='saved')
+            action = 'selective-restore'
+            plan = operations.plan(action, operations.normalized(action, params), state)
+            self.assertTrue(plan['enabled'] and plan['live_plan_required'])
+            self.assertIsNone(plan['misc_write'])
+            with self.assertRaises(ValueError):
+                operations.normalized(action, dict(params, target='slot-' + running))
+            with self.assertRaises(ValueError):
+                operations.plan(action, params, dict(state, preferred_slot=target[-1]))
+            with self.assertRaises(ValueError):
+                operations.plan('reflash', {} if running == 'a' else dict(recovery_backup='saved'), state)
 
     def test_active_recovery(self):
         for slot in 'ab':
