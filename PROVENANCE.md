@@ -8,13 +8,23 @@ This package contains original project code and reviewed third-party open-source
 
 ## Original Project Code
 
-- **License**: `GPL-2.0-only` (see [`LICENSE`](LICENSE)), except `loader/prepare-air6-board.c` and `tests/rng-fixture.c` under `BSD-2-Clause`.
+- **License**: `GPL-2.0-only` (see [`LICENSE`](LICENSE)), except `loader/src/prepare-air6-board.c` and `tests/rng-fixture.c` under `BSD-2-Clause` and tests/test-redir.c under GPL-2.0-or-later.
 - **Scope**:
   - Host Web GUI and CLI (`installer/`, `Start Installer (macOS).command`, `Start Installer (Windows).bat`) — Python 3.9+ standard library only; HTML/CSS/JS/SVGs authored in-tree with zero external UI assets.
   - Persistent C boot loader (`loader/src/`, `loader/modules/`, startup scripts in `loader/init/`).
   - Ephemeral RAM device agent (`installer-runtime/agent.c`, `installer-runtime/stream-hash.c`, `installer-runtime/pack-kit.py`).
   - Host and ARM64 VM test suite (`tests/`).
-- **Memory reference**: `prepare-air6-board.c` uses an in-tree memory definition reference (SHA-256 `6261813352452a982efbf42da8729e8c0d5e506de2cd4f9ae6268369729ffe8b`).
+- **Memory map**: [air6-memory-map.dts](loader/dts/air6-memory-map.dts) records
+  physical ranges and mapping flags from the qualified stock B handoff.
+  The original map combined 31 fixed reservations with one allocation located
+  by comparing the stock RAM description with /proc/iomem. The project
+  reference tree (SHA-256 1789964d3493275de34a99e31ab9c34bc150799bbe3e6fe969bccedfe8c1a851)
+  was reduced to the memory and reserved-memory nodes using libfdt.
+  The resulting map (SHA-256 6261813352452a982efbf42da8729e8c0d5e506de2cd4f9ae6268369729ffe8b)
+  and the DTS built by dtc 1.7.2 differ only in property name offsets and
+  string order. The DTS contains numerical hardware facts and standard
+  bindings, with no firmware, vendor source, phandles or device identifiers.
+  The project licenses this description under GPL-2.0-only.
 
 The [Wi-Fi handoff](loader/src/wifi.c) implements a sequence measured on
 Air Terminal 6. The [stock board description](https://github.com/soralis0912/SBA6D-OSS/blob/c7508cb46a6f51c9873604d6a94c94d5c433a8b6/buildroot/openwrt/target/linux/gem6xxx/files-5.4/arch/arm64/boot/dts/mediatek/evb6990_cpe_mt7990_emmc.dts#L247-L250)

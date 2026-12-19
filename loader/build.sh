@@ -25,9 +25,10 @@ runtime=$work/kit/usr/libexec/air6-boot
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 [ "$(digest "$KEXEC_ARCHIVE")" = 8f81422a5fd2362cf6cb001b511e535565ed0f32c2f4451fb5eb68fed6710a5d ]
 [ "$(digest "$STOCK_KERNEL_BUILD/.config")" = 17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21 ]
-[ "$(digest "$here/qualified-memory.dtb")" = 6261813352452a982efbf42da8729e8c0d5e506de2cd4f9ae6268369729ffe8b ]
 (cd "$here" && sha256sum -c SOURCES.sha256)
-xxd -i -n qualified_memory_dtb "$here/qualified-memory.dtb" |
+dtc -I dts -O dtb -o "$work/memory.dtb" "$here/dts/air6-memory-map.dts"
+[ "$(digest "$work/memory.dtb")" = 0e1093fa74bddb3e65bf8bc1f20eabf61f3432733322359242c2e31cb7128671 ]
+xxd -i -n qualified_memory_dtb "$work/memory.dtb" |
     sed -e 's/^unsigned char/_Alignas(8) static const unsigned char/' \
         -e 's/^unsigned int/static const unsigned int/' > "$work/qualified-memory-reference.h"
 flags="-Os -ffunction-sections -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror"

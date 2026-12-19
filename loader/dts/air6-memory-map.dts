@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+
+/*
+ * Physical addresses and lengths in bytes. Keep adjacent allocations separate
+ * so each reservation can be checked against the stock handoff map.
+ * Live MDMA RX pages are added separately by S00.
+ */
+/ {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		region@82000000 {
+			reg = <0 0x82000000 0 0x02240000>;
+		};
+
+		region@84400000 {
+			reg = <0 0x84400000 0 0x00250000>;
+		};
+
+		region@85000000 {
+			reg = <0 0x85000000 0 0x04c90000>;
+		};
+
+		region@89ca0000 {
+			reg = <0 0x89ca0000 0 0x03090000>;
+		};
+
+		region@93600000 {
+			reg = <0 0x93600000 0 0x00a00000>;
+		};
+
+		region@94000000 {
+			reg = <0 0x94000000 0 0x04200000>;
+			no-map;
+		};
+
+		region@9a000000 {
+			reg = <0 0x9a000000 0 0x00110000>;
+			no-map;
+		};
+
+		region@9c100000 {
+			reg = <0 0x9c100000 0 0x000e0000>;
+			no-map;
+		};
+
+		region@9c1e0000 {
+			reg = <0 0x9c1e0000 0 0x00010000>;
+			no-map;
+		};
+
+		region@9c1f0000 {
+			reg = <0 0x9c1f0000 0 0x00001000>;
+			no-map;
+		};
+
+		region@9c200000 {
+			reg = <0 0x9c200000 0 0x00100000>;
+		};
+
+		region@9c300000 {
+			reg = <0 0x9c300000 0 0x00100000>;
+		};
+
+		region@9c400000 {
+			reg = <0 0x9c400000 0 0x00200000>;
+			no-map;
+		};
+
+		region@9c600000 {
+			reg = <0 0x9c600000 0 0x00200000>;
+		};
+
+		region@9dc00000 {
+			reg = <0 0x9dc00000 0 0x00040000>;
+			no-map;
+		};
+
+		region@9def0000 {
+			reg = <0 0x9def0000 0 0x00040000>;
+		};
+
+		region@9faa0000 {
+			reg = <0 0x9faa0000 0 0x00210000>;
+			no-map;
+		};
+
+		region@9fcb0000 {
+			reg = <0 0x9fcb0000 0 0x00340000>;
+			no-map;
+		};
+
+		/* Three WO firmware windows. */
+		region@a1be0000 {
+			reg = <0 0xa1be0000 0 0x00040000>;
+			no-map;
+		};
+
+		region@a1c20000 {
+			reg = <0 0xa1c20000 0 0x00040000>;
+			no-map;
+		};
+
+		region@a1c60000 {
+			reg = <0 0xa1c60000 0 0x00040000>;
+			no-map;
+		};
+
+		/* WO shared memory. */
+		region@a30a0000 {
+			reg = <0 0xa30a0000 0 0x00f00000>;
+			no-map;
+		};
+
+		region@aff00000 {
+			reg = <0 0xaff00000 0 0x00040000>;
+			no-map;
+		};
+
+		/* Stock allocation resolved from the running memory map. */
+		region@bfd00000 {
+			reg = <0 0xbfd00000 0 0x00060000>;
+			no-map;
+		};
+
+		region@bfd60000 {
+			reg = <0 0xbfd60000 0 0x00010000>;
+		};
+
+		region@bfd70000 {
+			reg = <0 0xbfd70000 0 0x00080000>;
+			no-map;
+		};
+
+		region@bfdf0000 {
+			reg = <0 0xbfdf0000 0 0x00100000>;
+			no-map;
+		};
+
+		region@bfef0000 {
+			reg = <0 0xbfef0000 0 0x00100000>;
+			no-map;
+		};
+
+		region@bffff000 {
+			reg = <0 0xbffff000 0 0x00001000>;
+			no-map;
+		};
+
+		region@eef00000 {
+			reg = <0 0xeef00000 0 0x000f8000>;
+			no-map;
+		};
+
+		region@ffc00000 {
+			reg = <0 0xffc00000 0 0x00280000>;
+			no-map;
+		};
+
+		region@fffff000 {
+			reg = <0 0xfffff000 0 0x00001000>;
+			no-map;
+		};
+	};
+
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0 0x80000000 0 0x80000000>;
+	};
+};

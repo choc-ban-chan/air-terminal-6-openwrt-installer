@@ -271,7 +271,7 @@ Both builds are reproducible (fixed `SOURCE_DATE_EPOCH`, stripped, no build IDs 
 
 ### 1. Build the Persistent Boot Loader (`kit/`)
 
-Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, `xxd`, `patch`, and GNU Make.
+Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, dtc 1.7.2, xxd, `patch`, and GNU Make.
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
