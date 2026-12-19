@@ -163,20 +163,32 @@ class App:
         with tempfile.TemporaryDirectory(prefix='air6-fit-info-') as work:
             fit_info = device.extract_upgrade(path, value, Path(work))
         return {'image': reference, 'name': path.name if not reference.startswith('upload:') else 'sysupgrade.bin',
-                'bytes': before.st_size, 'sha256': value, 'fit': fit_info}
+                'bytes': before.st_size, 'sha256': value, 'fit': fit_info,
+                'verification': dict(sha256='computed_only', format='verified', signature='not_checked')}
+
+    def describe(self, action, params):
+        with self.lock:
+            inspection = self.snapshot['inspection'] if self.snapshot else {}
+            control = inspection.get('boot_control')
+            if not control or 'supported' not in control or not destructive(action, params):
+                control = None
+            return plan(action, params, control)
 
     def confirmation(self, action, params):
         params = normalized(action, params)
         if not destructive(action, params):
             raise ApiError('This operation does not need a confirmation')
         with self.lock:
+            details = self.describe(action, params)
+            if not details['enabled']:
+                raise ApiError('This recovery path is disabled pending hardware qualification')
             now = time.monotonic()
             self.confirmations = {key: val for key, val in self.confirmations.items() if val[1] > now}
             if len(self.confirmations) >= 20:
                 raise ApiError('Close the previous confirmation and try again', 409)
             value = secrets.token_urlsafe(24)
-            self.confirmations[value] = (fingerprint(action, params), now + 120)
-        return {'confirmation': value, 'expires_in': 120, 'plan': plan(action, params)}
+            self.confirmations[value] = (fingerprint(action, params), now + 120, details)
+        return {'confirmation': value, 'expires_in': 120, 'plan': details}
 
     def start(self, action, params, confirmation=None):
         params = normalized(action, params)
@@ -199,7 +211,7 @@ class App:
                    '_session': None, '_cancelled': False}
             if action == 'setup':
                 job['steps'] = dict.fromkeys(setup_steps(params), False)
-            job['plan'] = plan(action, params)
+            job['plan'] = record[2] if destructive(action, params) else self.describe(action, params)
             job['_confirmed'] = destructive(action, params) and bool(confirmation)
             self.active = job
             self.jobs[job['id']] = job
@@ -256,7 +268,10 @@ class App:
             def progress(value):
                 with self.lock:
                     job['phase'] = 'running'
-                    job['progress'] = value
+                    if 'plan' in value:
+                        job['plan'] = value['plan']
+                    else:
+                        job['progress'] = value
                 self.event(job, 'progress', **value)
             if 'uart' in params:
                 from web_serial import prepare_early_shell_lan, send_bootstrap_line
@@ -299,11 +314,15 @@ class App:
                     self.event(job, 'finished_step', step=step)
 
                 with self.lock:
-                    if action in ('setup', 'install', 'reflash', 'format-data', 'rollback'):
+                    if not params.get('preview') and action in ('setup', 'install', 'reflash', 'format-data', 'rollback', 'image-write', 'selective-restore'):
                         self.snapshot = None
-                result = public_result(operation.execute(session, confirmed=job['_confirmed'], finished=finished))
+                result = public_result(operation.execute(
+                    session, confirmed=job['_confirmed'], finished=finished,
+                    expected_control=job['plan'].get('boot_before')))
                 with self.lock:
-                    if action == 'inspect':
+                    if params.get('preview'):
+                        pass
+                    elif action == 'inspect':
                         self.snapshot = result
                     elif action == 'backup':
                         self.backup_done = str(operation.backup)
@@ -312,7 +331,7 @@ class App:
                     elif action == 'fota' and self.snapshot:
                         self.snapshot['fota'] = result
                     elif action == 'boot-slot' and self.snapshot:
-                        self.snapshot['inspection']['boot_control']['preferred_slot'] = params['slot']
+                        self.snapshot['inspection']['boot_control'] = result['plan']['boot_after']
                     job['result'] = result
                     job['status'], job['phase'] = 'running', 'finishing'
             with self.lock:
@@ -321,8 +340,11 @@ class App:
         except Exception as error:
             with self.lock:
                 job['status'], job['phase'] = 'failed', 'failed'
-                job['error'] = self.safe_error(error, session)
-                job['failure'] = failure(error)
+                started = bool(session and getattr(session, 'write_started', False))
+                if started:
+                    self.snapshot = None
+                job['failure'] = failure(error, self.safe_error(error, session), started)
+                job['error'] = job['failure']['message']
             self.event(job, 'failed', message=job['error'])
         finally:
             with self.lock:
@@ -491,7 +513,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif url.path == '/api/plan':
                 action = data.get('action')
                 params = normalized(action, data.get('params'))
-                self.reply(200, plan(action, params))
+                self.reply(200, app.describe(action, params))
             elif url.path == '/api/confirm':
                 self.reply(200, app.confirmation(data.get('action'), data.get('params')))
             elif url.path == '/api/jobs':
@@ -501,7 +523,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.reply(404, {'error': 'Not found'})
         except (ValueError, OSError, KeyError, TypeError) as error:
-            self.reply(getattr(error, 'status', 400), {'error': app.safe_error(error)})
+            detail = failure(error, app.safe_error(error))
+            self.reply(getattr(error, 'status', 400), {'error': detail['message'], 'failure': detail})
 
 
 def main():

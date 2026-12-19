@@ -51,6 +51,7 @@ def run(args, work):
     if args.json and not args.bootstrap_file:
         raise ValueError('Use --bootstrap-file with --json to keep the command out of logs')
     with Session(args.listen, args.port, args.runtime / 'air6-device-agent', progress) as session:
+        args._session = session
         command = session.bootstrap(operation.params['advertise'])
         if args.bootstrap_file:
             fd = os.open(args.bootstrap_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -69,8 +70,11 @@ def run_session(args):
         print(json.dumps({'result': public_result(result)}, sort_keys=True), flush=True)
         return 0
     except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
-        detail = failure(error)
-        print(json.dumps({'error': str(error), **detail}), file=sys.stdout if args.json else sys.stderr)
+        session = getattr(args, '_session', None)
+        detail = failure(error, write_started=bool(session and session.write_started))
+        print(json.dumps({'error': detail['message'], **detail}), file=sys.stdout if args.json else sys.stderr)
+        if not detail['retryable']:
+            return 6
         if isinstance(error, PermissionError):
             return 3
         return 4 if isinstance(error, TimeoutError) else 1

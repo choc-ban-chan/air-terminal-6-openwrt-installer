@@ -164,7 +164,10 @@ def main(args):
                     with open(f'{loop}p1','r+b') as stream:
                         stream.seek(2066); stream.write(b'\x01'); stream.flush(); os.fsync(stream.fileno())
                     misc_before=flow.read_at(f'{loop}p1',2048,512)
-                    client.operation('reflash',dict(common,image=info['image'],sha256=args.sha256),env)
+                    state=client.operation('inspect',common,env)
+                    assert state['inspection']['boot_control']['warm']['preferred_retry']==2
+                    result=client.operation('reflash',dict(common,image=info['image'],sha256=args.sha256),env)
+                    assert result['plan']['misc_write'] is None and not result['plan']['changes_boot_slot']
                     misc_expected=misc_before
                     assert flow.read_at(f'{loop}p1',2048,512)==misc_expected
                     assert flow.installer.digest(f'{loop}p46')==before

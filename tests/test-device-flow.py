@@ -375,7 +375,7 @@ def main(args):
                     assert '"estimated_minimum_bytes"' in output and '"used_bytes"' in output
                     staging_before = set(Path('/tmp').glob('air6-install.*'))
                     args.fota_write_fail = True
-                    device_session('device-fota', loop, work, args, expected=1, extra=['--mode', 'disable'])
+                    device_session('device-fota', loop, work, args, expected=6, extra=['--mode', 'disable'])
                     args.fota_write_fail = False
                     assert set(Path('/tmp').glob('air6-install.*')) == staging_before
                     output = device_session('device-fota', loop, work, args, extra=['--mode', 'status'])

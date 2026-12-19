@@ -78,6 +78,7 @@ class Session:
         self.pending = None
         self.resources = {}
         self.counter = 0
+        self.write_started = False
         self.attached = threading.Event()
         self.lock = threading.Lock()
         self.closed = False
@@ -249,11 +250,17 @@ class Session:
                 raise ValueError('another command is pending')
             self.pending = pending
         try:
+            if op in ('shrink', 'write', 'restore-part', 'restore39', 'invalidate-kernel', 'format-data',
+                      'loader-update', 'boot-slot', 'fota-edit', 'overlay-install'):
+                self.write_started = True
+                self.event({'stage': 'write', 'target': op, 'can_cancel': False})
             self.commands.put((' '.join([str(self.counter)] + fields) + '\n').encode('ascii'))
             if not pending['done'].wait(timeout):
                 raise TimeoutError('device response deadline expired; retain backup and reconnect for rollback')
             if 'error' in pending:
                 raise pending['error']
+            if op in ('write', 'restore-part', 'restore39'):
+                self.event({'stage': 'readback', 'target': op, 'can_cancel': False})
             return pending['value']
         except BaseException:
             self.failed = True

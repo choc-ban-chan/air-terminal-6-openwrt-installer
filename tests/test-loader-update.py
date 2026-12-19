@@ -66,7 +66,7 @@ def main(args, work):
 
     def update(options, error=None):
         output = fixture.device_session('device-loader-update', loop, work, args,
-                                        extra=options, expected=int(bool(error)), reason=error)
+                                        extra=options, expected=6 if error == 'original retained' else int(bool(error)), reason=error)
         if not error:
             return json.loads(output.splitlines()[-1])['result']
 

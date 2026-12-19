@@ -123,9 +123,33 @@ def public_result(value):
     return {key: public_result(item) for key, item in value.items() if key not in private}
 
 
-def failure(error):
-    code = 'timeout' if isinstance(error, TimeoutError) else 'io' if isinstance(error, OSError) else 'refused'
-    return {'code': code, 'recovery': 'Keep the backup. Inspect again before retrying. If a write was interrupted, check the layout before stock recovery.'}
+def failure(error, message=None, write_started=False):
+    message = message or str(error)
+    if isinstance(error, OSError) and error.filename:
+        message = error.strerror or 'File operation failed'
+    message = message.replace(str(Path.home()), '~')
+    message = re.sub(r'(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{32,}', '[redacted]', message)
+    if write_started:
+        code, category = 'write_uncertain', 'write_or_readback_failed'
+        hint = 'Do not retry or reboot blindly. Keep power and the backup. Inspect boot control and storage from the healthy stock shell before recovery.'
+    else:
+        hint = 'Correct the cause and inspect again before retrying.'
+        if isinstance(error, TimeoutError):
+            code, category = 'timeout', 'device_error'
+        elif isinstance(error, PermissionError):
+            code, category = 'confirmation', 'safety_refused'
+        elif isinstance(error, OSError):
+            code, category = 'io', 'device_error'
+        elif getattr(error, 'status', None) == 409:
+            code, category = 'busy', 'busy'
+        elif isinstance(error, (TypeError, KeyError)) or message.startswith(('Invalid', 'Unknown', 'Select', 'Enter', 'Choose')):
+            code, category = 'input', 'invalid_input'
+        elif any(word in message.lower() for word in ('digest', 'sha256', 'differs', 'corrupt', 'mismatch')):
+            code, category = 'verification', 'verification_failed'
+        else:
+            code, category = 'refused', 'safety_refused'
+    return dict(code=code, category=category, message=message[:1000], retryable=not write_started,
+                recovery_hint=hint, recovery=hint)
 
 
 def normalized(action, params):
