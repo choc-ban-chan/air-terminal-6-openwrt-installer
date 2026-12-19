@@ -578,8 +578,7 @@ static bool same_loader(const char *root, bool active)
 		char name[512];
 		snprintf(name, sizeof(name), BOOT_DIR "%s", base);
 		bool executable = !strcmp(base, "kexec") || !strcmp(base, "partx") ||
-			!strcmp(base, "prepare-air6-board") || !strcmp(base, "air6-fit") ||
-			!strcmp(base, "air6-fdt-reserve");
+			!strcmp(base, "prepare-air6-board") || !strcmp(base, "air6-fit");
 		if (!same_file(root, name, executable)) { ok = false; break; }
 	}
 	closedir(dir);

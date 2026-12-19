@@ -443,7 +443,7 @@ def main(args):
                 partition = f'{loop}p44'
                 root, payload = openwrt_root(work, loop, args)
                 # Manual installation needs neither a tool manifest nor pins.
-                (target / 'air6-fdt-reserve').unlink()
+                assert not (target / 'air6-fdt-reserve').exists()
                 (target / 'SHA256SUMS').unlink()
                 (target / 'gpt.sha256').write_text('obsolete invalid GPT pin\n')
                 (target / 'root.partuuid').write_text('obsolete invalid UUID pin\n')

@@ -31,7 +31,7 @@ xxd -i -n qualified_memory_dtb "$here/qualified-memory.dtb" |
     sed -e 's/^unsigned char/_Alignas(8) static const unsigned char/' \
         -e 's/^unsigned int/static const unsigned int/' > "$work/qualified-memory-reference.h"
 flags="-Os -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror"
-for file in io storage reserve fdt-reserve stock-s00 wifi; do
+for file in io storage reserve stock-s00 wifi; do
     "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -c "$here/src/$file.c" -o "$work/$file.o"
 done
@@ -58,7 +58,6 @@ link() {
 }
 link air6-stock-s00 stock-s00 storage io reserve fit-fit wifi
 link air6-fit fit-main fit-fit
-link air6-fdt-reserve fdt-reserve reserve io
 link prepare-air6-board prepare-air6-board io
 sh "$here/build-partx.sh" "$runtime/partx"
 

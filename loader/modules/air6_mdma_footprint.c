@@ -72,56 +72,6 @@ static int take_sample(u64 *before, unsigned long *pages)
 	return 0;
 }
 
-static int footprint_get(char *buf, const struct kernel_param *kp)
-{
-	const unsigned int count = ARRAY_SIZE(rings) * RX_COUNT;
-	u64 *before;
-	unsigned long *pages;
-	unsigned long start, end, first, last = 0;
-	unsigned int runs = 0;
-	int ret;
-
-	before = vmalloc(count * sizeof(*before));
-	pages = vzalloc(BITS_TO_LONGS(MDMA_BUS_PAGES) * sizeof(*pages));
-	if (!before || !pages) {
-		ret = -ENOMEM;
-		goto out;
-	}
-
-	ret = take_sample(before, NULL);
-	if (ret)
-		goto out;
-	ret = take_sample(before, pages);
-	if (ret)
-		goto out;
-
-	first = find_first_bit(pages, MDMA_BUS_PAGES);
-	for (start = first; start < MDMA_BUS_PAGES;
-	     start = find_next_bit(pages, MDMA_BUS_PAGES, end)) {
-		end = find_next_zero_bit(pages, MDMA_BUS_PAGES, start);
-		last = end;
-		runs++;
-	}
-	if (!runs) {
-		ret = -EINVAL;
-		goto out;
-	}
-
-	ret = scnprintf(buf, PAGE_SIZE,
-			"A6MF1 descriptors=%u bus_pages=%u bus_runs=%u "
-			"bus_span_pages=%lu handoff_ready=0\n",
-			count, bitmap_weight(pages, MDMA_BUS_PAGES), runs,
-			last - first);
-out:
-	vfree(pages);
-	vfree(before);
-	return ret;
-}
-
-static const struct kernel_param_ops footprint_ops = {
-	.get = footprint_get,
-};
-
 static int report_physical(char *buf, unsigned long *pages)
 {
 	unsigned long start, end, page;
@@ -205,7 +155,6 @@ static const struct kernel_param_ops physical_ops = {
 	.get = physical_get,
 };
 
-module_param_cb(footprint, &footprint_ops, NULL, 0400);
 module_param_cb(physical, &physical_ops, NULL, 0400);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Air Terminal 6 MDMA RX bus-page footprint observer");
+MODULE_DESCRIPTION("Air Terminal 6 MDMA RX physical page reservations");

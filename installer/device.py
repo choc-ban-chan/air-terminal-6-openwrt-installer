@@ -221,7 +221,7 @@ def validate_kit(kit):
         if not match or match[2] in entries:
             raise ValueError('invalid kit manifest')
         entries[match[2]] = match[1]
-    required = {'air6-fit', 'air6-stock-s00', 'air6-fdt-reserve', 'prepare-air6-board',
+    required = {'air6-fit', 'air6-stock-s00', 'prepare-air6-board',
                 'kexec', 'redir.so', 'partx', 'kexec_mod.ko', 'kexec_mod_arm64.ko',
                 'air6_watchdog.ko', 'air6_mdma_footprint.ko', 'air6_b01_retire.ko'}
     if not required.issubset(entries):
@@ -230,7 +230,7 @@ def validate_kit(kit):
                 'etc/init.d/air6-openwrt', 'etc/rc.d/S00-air6-openwrt'}
     if set(files) != expected or 'gpt.sha256' in entries or 'root.partuuid' in entries:
         raise ValueError('use a release kit without device-specific pins')
-    executables = {base + name for name in ('air6-fit', 'air6-stock-s00', 'air6-fdt-reserve',
+    executables = {base + name for name in ('air6-fit', 'air6-stock-s00',
                                             'prepare-air6-board', 'kexec', 'partx')}
     executables.update(('usr/libexec/air6-autoboot', 'etc/init.d/air6-openwrt'))
     for name, (data, link, mode) in files.items():

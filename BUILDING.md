@@ -253,7 +253,7 @@ The boot loader resolves `openwrt_kernel` and `openwrt_rootfs` by GPT partition 
 | `/usr/libexec/air6-boot/partx` | Static `util-linux` GPT `PARTUUID` reader |
 | `/usr/libexec/air6-boot/*.ko` (5 modules) | `kexec_mod.ko`, `kexec_mod_arm64.ko`, `air6_watchdog.ko`, `air6_mdma_footprint.ko`, `air6_b01_retire.ko` |
 
-*(The release kit also includes standalone `air6-fdt-reserve`, `air6-fit`, and `SHA256SUMS`, which are used by the installer rather than automatic boot.)*
+*(The release kit also includes standalone `air6-fit` and `SHA256SUMS`, which are used by the installer rather than automatic boot.)*
 
 ### Storage & image requirements
 
@@ -339,7 +339,9 @@ sudo unshare --mount --propagation private python3 tests/test-device-stream.py \
 sudo unshare --mount --propagation private python3 tests/test-web-device-flow.py \
     --kit kit --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256 \
     --device-fixture /test/device-fixture.so --runtime installer-runtime/bin
-python3 tests/test-fdt.py kit/usr/libexec/air6-boot/air6-fdt-reserve /test/board.dtb
+cc -D_GNU_SOURCE -Iloader/src -Iloader/fit -Iloader/libfdt tests/fdt-reserve.c \
+    loader/src/reserve.c loader/src/io.c loader/libfdt/*.c -o /test/air6-fdt-reserve
+python3 tests/test-fdt.py /test/air6-fdt-reserve /test/board.dtb
 python3 tests/test-rng.py kit/usr/libexec/air6-boot/prepare-air6-board /test/board.dtb /test/rng-fixture.so
 
 sudo python3 tests/test-image-format.py \
