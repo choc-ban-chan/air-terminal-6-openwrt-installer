@@ -469,8 +469,6 @@ class Operation:
                 raise ValueError('Expected the Slot A recovery shell')
             device.check_loader_target(info, sector)
             return
-        if info['stock'] != '1.01.52':
-            raise ValueError('Unsupported Slot A firmware')
         if not self.recovery:
             raise ValueError('Slot A repair requires a verified Slot B backup')
         maintenance.guard(boot.describe(sector, info['slot']), 'a', ())

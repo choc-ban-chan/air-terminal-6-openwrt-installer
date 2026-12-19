@@ -101,7 +101,7 @@ def fixtures(work, loop, kit):
     fixture.mkdir()
     values = {
         '/proc/1/comm': 'procd\n', '/proc/sys/kernel/osrelease': '5.4.238\n',
-        '/etc/knos-config/INPUT_VERSION': '1.01.46\n',
+        '/etc/knos-config/INPUT_VERSION': '9.99.99\n',
         '/proc/cmdline': 'root=/dev/mmcblk0p39 bootslot=b init=/etc/preinit\n',
         '/sys/bootinfo/powerup_reason': 'power_on\n',
         '/sys/class/block/mmcblk0/dev': f'{os.major(os.stat(loop).st_rdev)}:{os.minor(os.stat(loop).st_rdev)}\n',

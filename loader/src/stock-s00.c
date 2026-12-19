@@ -73,7 +73,6 @@ static int boot_context(void)
 	int roots = 0, slots = 0, inits = 0;
 	if (geteuid() || equals("/proc/1/comm", "procd") ||
 	    equals("/proc/sys/kernel/osrelease", "5.4.238") ||
-	    equals("/etc/knos-config/INPUT_VERSION", "1.01.46") ||
 	    text("/proc/cmdline", value, sizeof(value)))
 		return -1;
 	for (token = strtok_r(value, " \t\n", &save); token; token = strtok_r(NULL, " \t\n", &save)) {

@@ -16,7 +16,7 @@ spec.loader.exec_module(fixture)
 from device import kit_files
 from device_gpt import Windows
 from images import MIB, digest
-from loader_update import PREVIOUS
+from loader_update import SOURCES
 from versions import package_versions, LOADER_VERSION
 
 vm = fixture.flow.installer
@@ -25,7 +25,8 @@ vm = fixture.flow.installer
 def main(args, work):
     current = args.runtime / 'kit.tar'
     candidate = digest(current)
-    assert digest(args.previous) == PREVIOUS
+    source = digest(args.previous)
+    version = SOURCES[source]
     disk, _ = fixture.synthetic_device_disk(work)
     size = disk.stat().st_size
     with disk.open('r+b') as file:
@@ -87,13 +88,13 @@ def main(args, work):
         with overlay(True) as root:
             subprocess.run(['tar', '-xf', args.previous, '-C', root], check=True)
         check(args.previous)
-        inspect('unversioned')
+        inspect('available', version) if version else inspect('unversioned')
         preview = update(['--dry-run'])
-        assert preview['current_version'] is None and preview['target_version'] == LOADER_VERSION
-        assert preview['current_sha256'] == PREVIOUS and preview['target_sha256'] == candidate
-        assert [len(preview[k]) for k in ('add', 'remove', 'replace')] == [2, 2, 6]
-        print('PASS preview 2 additions, 2 removals and 6 replacements', flush=True)
-        apply = ['--current-sha256', PREVIOUS, '--target-sha256', candidate]
+        assert preview['current_version'] == version and preview['target_version'] == LOADER_VERSION
+        assert preview['current_sha256'] == source and preview['target_sha256'] == candidate
+        assert [len(preview[k]) for k in ('add', 'remove', 'replace')] == ([0, 0, 3] if version else [2, 2, 6])
+        print('PASS preview', version, 'to', LOADER_VERSION, flush=True)
+        apply = ['--current-sha256', source, '--target-sha256', candidate]
         for case in ('extra', 'symlink', 'missing', 'unknown'):
             with overlay(True) as root:
                 path = root / 'usr/libexec/air6-boot/air6-fit'

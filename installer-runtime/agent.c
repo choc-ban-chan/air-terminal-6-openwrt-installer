@@ -472,9 +472,9 @@ static void commit_extent(int fd, int input, uint64_t received, uint64_t offset,
 /* guard() has already verified the PID 1 shell and read-only stock root. */
 static void require_recovery_shell(const struct stock_identity *id)
 {
-	if (id->slot == 'b' && !strcmp(id->stock, "1.01.46") && !strcmp(id->kernel, "5.4.238"))
+	if (id->slot == 'b' && !strcmp(id->kernel, "5.4.238"))
 		return;
-	if (id->slot != 'a' || strcmp(id->stock, "1.01.52"))
+	if (id->slot != 'a')
 		fail("unsupported stock recovery shell");
 }
 

@@ -29,7 +29,7 @@ function isStock43SlotB(st){
   if(!st)return false;
   if(st.state!=='stock')return false;
   if((st.layout_kind&&st.layout_kind!=='stock_43')||maxPartitionNum(st)!==43)return false;
-  return st.slot==='b'&&st.stock==='1.01.46'&&st.kernel==='5.4.238';
+  return st.slot==='b'&&st.kernel==='5.4.238';
 }
 
 function isQualifiedStockForSetup(st){

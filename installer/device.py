@@ -87,7 +87,7 @@ def device_layout(session, *, inspect_only=False):
 
 
 def supported_b(info):
-    return (info.get('slot'), info.get('stock'), info.get('kernel')) == ('b', '1.01.46', '5.4.238')
+    return info.get('slot') == 'b' and info.get('kernel') == '5.4.238'
 
 
 def install_control(control):
@@ -101,7 +101,7 @@ def setup_allowed(state):
 
 def check_loader_target(info, sector):
     if not supported_b(info):
-        raise ValueError('Installation requires the Slot B early shell on stock 1.01.46 with Linux 5.4.238')
+        raise ValueError('Installation requires the Slot B early shell with Linux 5.4.238')
     control = boot.describe(sector, info['slot'])
     if not control['supported']:
         raise ValueError('Unsupported Slot B BCAB')
@@ -290,7 +290,7 @@ def validate_kit(kit):
     return validate_files(kit_files(kit))
 
 
-def validate_files(files, previous=False):
+def validate_files(files, previous=False, expected_version=versions.LOADER_VERSION):
     base = 'usr/libexec/air6-boot/'
     sums = files.get(base + 'SHA256SUMS')
     if not sums or not sums[0]:
@@ -332,7 +332,7 @@ def validate_files(files, previous=False):
             raise ValueError('kit digest differs: ' + name)
     if not previous:
         data, _, mode = files[base + 'VERSION']
-        if mode != 0o644 or versions.parse_loader_version(data) != versions.LOADER_VERSION:
+        if mode != 0o644 or versions.parse_loader_version(data) != expected_version:
             raise ValueError('Loader VERSION differs from the bundled release')
     return entries
 
@@ -594,7 +594,7 @@ def reflash_preflight(session, operation):
     info, windows = device_layout(session)
     parts = installed_layout(windows)
     before = session.call('read', 1, 2048, 512)[0]
-    if info.get('slot') == 'a' and getattr(operation, 'recovery', None) and info.get('stock') == '1.01.52':
+    if info.get('slot') == 'a' and getattr(operation, 'recovery', None):
         operation.check_loader(session, info, before)
         control = boot.describe(before, info['slot'])
     else:

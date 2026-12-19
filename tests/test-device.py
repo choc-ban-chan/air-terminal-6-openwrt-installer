@@ -115,7 +115,9 @@ class DeviceTest(unittest.TestCase):
     def test_loader_target_refusal_before_install_and_reflash(self):
         original = windows(7667712 * 512, 1464384, 6203264)
         installed = original.split(1048576, 1048576)
-        for key, value in (('stock', '1.01.52'), ('kernel', '5.4.239'), ('slot', 'a'),
+        for version in ('1.01.52', '9.99.99'):
+            device.check_loader_target(dict(STOCK_B, stock=version), BCAB)
+        for key, value in (('kernel', '5.4.239'), ('slot', 'a'),
                            ('slot', None), (14, 0), (19, 0), (0, 1), (16, 1)):
             sector = bytearray(BCAB)
             info = dict(STOCK_B, bytes=original.total)
@@ -133,7 +135,7 @@ class DeviceTest(unittest.TestCase):
                         patch.object(device, 'write_remote') as write:
                     with self.assertRaisesRegex(ValueError, 'Slot B|not successful'):
                         if reflash:
-                            device.device_reflash(session, Mock(work=Path('.'), params={'sha256': 'a' * 64}))
+                            device.device_reflash(session, Mock(recovery=None, work=Path('.'), params={'sha256': 'a' * 64}))
                         else:
                             device.device_inspect(session, for_install=True)
                     session.call.assert_called_once_with('read', 1, 2048, 512)

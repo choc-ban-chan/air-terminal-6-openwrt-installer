@@ -9,6 +9,9 @@ from images import MIB, digest, regular
 # One migration source predates the current runtime file list.
 PREVIOUS = '14c8c77e2895e75631a6d79a2dcf7bf934d003f8e0c9a930089b54ed769c608a'
 
+# Accept only exact reviewed source kits, never a self-reported version alone.
+SOURCES = {PREVIOUS: None, '87fce7293d5d6c798bf590ee4060d6439d5ab7f9bfb125fef757dee33d9503c9': '1.1.0'}
+
 
 def prepare(runtime, params, work):
     shipped = device.runtime_manifest(runtime)['kit.tar']
@@ -37,13 +40,14 @@ def run(session, operation):
     device.stage(session, archive, 'kit.tar', target)
     current = device.kit_members(session.call('loader-export', limit=2 * MIB)[0])
     before = hashlib.sha256(device.kit_bytes(current)).hexdigest()
-    if before not in (PREVIOUS, target):
+    if before != target and before not in SOURCES:
         raise ValueError('unknown, incomplete or damaged installed loader')
-    device.validate_files(current, previous=before == PREVIOUS)
+    version = SOURCES.get(before, versions.LOADER_VERSION)
+    device.validate_files(current, previous=version is None, expected_version=version)
     if any(mode not in (0o644, 0o755) for _, link, mode in current.values() if not link):
         raise ValueError('unexpected loader permissions')
     report = dict(current_sha256=before, target_sha256=target,
-                  current_version=None if before == PREVIOUS else versions.LOADER_VERSION,
+                  current_version=version,
                   target_version=versions.LOADER_VERSION,
                   add=sorted(files.keys() - current.keys()), remove=sorted(current.keys() - files.keys()),
                   replace=sorted(k for k in current.keys() & files.keys() if current[k] != files[k]))

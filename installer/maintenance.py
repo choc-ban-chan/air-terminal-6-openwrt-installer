@@ -151,7 +151,7 @@ def identity(session, saved, windows, running, targets):
         if session.call('hash', n, 0, length)[0].decode() != expected:
             raise ValueError(f'Device identity, recovery slot or firmware differs at p{n}')
     if running == 'a' and not targets:
-        if (state['slot'], state['stock'], state['kernel']) != ('b', '1.01.46', '5.4.238'):
+        if not device.supported_b(state):
             raise ValueError('Need a backup from the qualified Slot B early shell')
 
 
@@ -166,8 +166,7 @@ def preflight(session, operation, control):
     targets = operation.inputs
     guard(control, operation.params['recovery_slot'], targets)
     info, windows = device.device_layout(session)
-    if info['stock'] != {'a': '1.01.52', 'b': '1.01.46'}[info['slot']] or (
-            info['slot'] == 'b' and info['kernel'] != '5.4.238'):
+    if info['slot'] != 'a' and not device.supported_b(info):
         raise ValueError('Unsupported recovery firmware')
     if info['slot'] != control['booted_slot']:
         raise ValueError('Running slot changed')
