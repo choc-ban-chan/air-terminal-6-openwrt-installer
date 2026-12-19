@@ -556,7 +556,7 @@ async function testWizardSixStepsAndLoaderDryRun() {
           roots: [],
           snapshot: {
             inspection: {
-              state: 'stock', layout_kind: 'stock_43', slot: 'b', stock: '9.99.99', kernel: '5.4.238',
+              state: 'stock', layout_kind: 'stock_43', slot: 'b', stock: '9.99.99', kernel: '5.4.239-vendor+',
               partitions: { 43: { start: 1464384, size: 6203264 } },
               p43_usage: { used_bytes: 50 * 1048576, estimated_minimum_bytes: 80 * 1048576 },
               boot_control: {
@@ -742,7 +742,7 @@ async function testCodexReviewHardening() {
       const snap = snapshotMode === 'b-retry-2'
         ? {
             inspection: {
-              state: 'stock', layout_kind: 'stock_43', slot: 'b', stock: '9.99.99', kernel: '5.4.238',
+              state: 'stock', layout_kind: 'stock_43', slot: 'b', stock: '9.99.99', kernel: '5.4.239-vendor+',
               partitions: { 43: { start: 1464384, size: 6203264 } },
               boot_control: {
                 booted_slot: 'b', preferred_slot: 'b', supported: true,

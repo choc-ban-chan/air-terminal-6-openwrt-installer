@@ -87,7 +87,9 @@ def device_layout(session, *, inspect_only=False):
 
 
 def supported_b(info):
-    return info.get('slot') == 'b' and info.get('kernel') == '5.4.238'
+    kernel = info.get('kernel')
+    return (info.get('slot') == 'b' and isinstance(kernel, str) and len(kernel) <= 64
+            and re.fullmatch(r'5\.4\.[0-9]+(?:\+|[-._+][a-zA-Z0-9][-._+a-zA-Z0-9]*)?', kernel) is not None)
 
 
 def install_control(control):
@@ -101,7 +103,7 @@ def setup_allowed(state):
 
 def check_loader_target(info, sector):
     if not supported_b(info):
-        raise ValueError('Installation requires the Slot B early shell with Linux 5.4.238')
+        raise ValueError('Installation requires the Slot B early shell with Linux 5.4.x')
     control = boot.describe(sector, info['slot'])
     if not control['supported']:
         raise ValueError('Unsupported Slot B BCAB')

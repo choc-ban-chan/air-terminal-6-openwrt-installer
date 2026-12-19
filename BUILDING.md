@@ -47,7 +47,7 @@ Because `p39` is mounted read-only at `/`, a full `BLKRRPART` rescan can return 
 
 The RAM agent streams raw payloads over `HTTP/1.0` with `Content-Length` equal to `payload_bytes + 64`, appending 64 lowercase ASCII hex SHA-256 bytes after the payload. Only the payload is written into gzip on the host; the host checks exact lengths and compares the digest before reporting success.
 
-Initial installation requires stock Slot B on Linux `5.4.238`. Repair from Slot A requires a verified backup taken from that Slot B shell. Before modifying storage, the installer models cold and warm BCAB outcomes with `installer/boot.py` (see [Boot Counter and Fallback](loader/README.md#boot-counter-and-fallback)), refuses unsuccessful slots and unsupported padding, and checks the disk layout and shrink limit before any FOTA edit. Read-only inspection remains available on either slot.
+Initial installation requires stock Slot B on Linux `5.4.x`. Repair from Slot A requires a verified backup taken from that Slot B shell. Before modifying storage, the installer models cold and warm BCAB outcomes with `installer/boot.py` (see [Boot Counter and Fallback](loader/README.md#boot-counter-and-fallback)), refuses unsuccessful slots and unsupported padding, and checks the disk layout and shrink limit before any FOTA edit. Read-only inspection remains available on either slot.
 
 The GUI uses the bundled `installer-runtime/bin/kit.tar` directly; an explicit CLI `--kit` must match it. Fresh installation verifies copied files and modes before creating the `S00` symlink, then re-verifies the complete kit on a read-only mount. Reflash verifies the installed kit and link read-only before authorizing writes, and leaves the loader unchanged.
 

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "air6.h"
+#include "stock-release.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -72,7 +73,7 @@ static int boot_context(void)
 	char value[8192], *save, *token;
 	int roots = 0, slots = 0, inits = 0;
 	if (geteuid() || equals("/proc/1/comm", "procd") ||
-	    equals("/proc/sys/kernel/osrelease", "5.4.238") ||
+	    text("/proc/sys/kernel/osrelease", value, sizeof(value)) || !stock_release(value) ||
 	    text("/proc/cmdline", value, sizeof(value)))
 		return -1;
 	for (token = strtok_r(value, " \t\n", &save); token; token = strtok_r(NULL, " \t\n", &save)) {
@@ -621,8 +622,6 @@ static int retire_domains(void)
 {
 	char report[8192];
 
-	if (load_module("air6_power_retire"))
-		return -1;
 	if (write_file(RETIRE "retire", "1\n", 2, 0))
 		return fail("power domain shutdown failed");
 	if (text(RETIRE "report", report, sizeof(report)) ||
@@ -736,6 +735,9 @@ int main(int argc, char **argv)
 		error("watchdog preflight failed");
 		goto refuse;
 	}
+	/* Init only maps registers. Keep the retire write after Wi-Fi reset. */
+	if (load_module("air6_power_retire"))
+		goto refuse;
 	if (air6_layout(&current) || memcmp(&current, &disks, sizeof(disks))) {
 		error("storage changed before handoff");
 		goto refuse;

@@ -55,7 +55,7 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
     fixture = work / 'device-identity'
     for name, value in {
         '/etc/knos-config/INPUT_VERSION': '9.99.99\n',
-        '/proc/sys/kernel/osrelease': '5.4.238\n', '/proc/1/comm': 'sh\n',
+        '/proc/sys/kernel/osrelease': '5.4.239-vendor+\n', '/proc/1/comm': 'sh\n',
         '/proc/cmdline': 'root=/dev/mmcblk0p39 bootslot=b init=/etc/preinit init=/bin/sh\n'}.items():
         if getattr(args, 'early_a', False):
             value = value.replace('9.99.99', '9.99.98').replace('p39 bootslot=b', 'p26 bootslot=a')

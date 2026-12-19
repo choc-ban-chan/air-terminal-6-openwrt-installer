@@ -117,7 +117,12 @@ class DeviceTest(unittest.TestCase):
         installed = original.split(1048576, 1048576)
         for version in ('1.01.52', '9.99.99'):
             device.check_loader_target(dict(STOCK_B, stock=version), BCAB)
-        for key, value in (('kernel', '5.4.239'), ('slot', 'a'),
+        for kernel in ('5.4.0', '5.4.239', '5.4.240-vendor_1.2+', '5.4.238+'):
+            device.check_loader_target(dict(STOCK_B, kernel=kernel), BCAB)
+        for kernel in (None, '', '5.4.', '5.4.x', '5.40.1', '5.4.1-', '5.4.1 bad',
+                       '5.4.1\n', '5.4.１', '5.4.1/vendor', '5.4.1-' + 'x' * 59):
+            self.assertFalse(device.supported_b(dict(STOCK_B, kernel=kernel)))
+        for key, value in (('kernel', '5.5.239'), ('slot', 'a'),
                            ('slot', None), (14, 0), (19, 0), (0, 1), (16, 1)):
             sector = bytearray(BCAB)
             info = dict(STOCK_B, bytes=original.total)

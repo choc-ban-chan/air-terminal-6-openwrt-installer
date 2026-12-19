@@ -100,7 +100,7 @@ def fixtures(work, loop, kit):
     fixture = work / 'hardware'
     fixture.mkdir()
     values = {
-        '/proc/1/comm': 'procd\n', '/proc/sys/kernel/osrelease': '5.4.238\n',
+        '/proc/1/comm': 'procd\n', '/proc/sys/kernel/osrelease': '5.4.239-vendor+\n',
         '/etc/knos-config/INPUT_VERSION': '9.99.99\n',
         '/proc/cmdline': 'root=/dev/mmcblk0p39 bootslot=b init=/etc/preinit\n',
         '/sys/bootinfo/powerup_reason': 'power_on\n',
@@ -204,7 +204,7 @@ def wifi_fixture(root, pad, recovered):
 
 def failure_cases(work, loop, kit, target, env):
     root = work / 'hardware'
-    for case, status in (('mdma', 1), ('rmmod', 2), ('changed', 1),
+    for case, status in (('air6_power_retire', 1), ('mdma', 1), ('rmmod', 2), ('changed', 1),
                          ('mount', 2), ('usb', 2), ('report', 2)):
         shutil.rmtree(root)
         fixtures(work, loop, kit)
@@ -224,7 +224,10 @@ def failure_cases(work, loop, kit, target, env):
         events = (root / 'events').read_text().splitlines()
         assert 'unattended-transfer-reached' not in events, log
         assert ('real-kexec-load-succeeded' in events) == (case != 'mdma'), log
-        assert ('kexec-unloaded' in events) == (case in ('changed', 'rmmod')), log
+        assert ('kexec-unloaded' in events) == (case in ('changed', 'rmmod', 'air6_power_retire')), log
+        if case == 'air6_power_retire':
+            assert 'stock-remounted-read-only' not in events, log
+            assert not (root / 'parameters/air6_power_retire/parameters/retire').read_bytes()
         if status == 1:
             assert not list((root / 'sys/module').iterdir()), log
             assert 'ethernet-down' in events, log
@@ -645,6 +648,11 @@ def main(args):
                 print('PASS packaged sysupgrade repaired invalid old FIT and root headers', flush=True)
                 run('sgdisk', '-U', original_guid, work / 'trial.img', capture=True)
                 (fixture / 'events').write_text('')
+                for release in ('5.4.', '5.4.1 bad', '5.15.1'):
+                    put(fixture, '/proc/sys/kernel/osrelease', release + '\n')
+                    run(target / 'air6-stock-s00', expected=1, env=env, capture=True)
+                    assert not (fixture / 'events').read_text()
+                put(fixture, '/proc/sys/kernel/osrelease', '5.4.238\n')
                 for reason in ('kpanic', '2sec_reboot_abnormal'):
                     put(fixture, '/sys/bootinfo/powerup_reason', reason + '\n')
                     run(target / 'air6-stock-s00', expected=1, env=env, capture=True)

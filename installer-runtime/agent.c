@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "stream-hash.h"
+#include "../loader/src/stock-release.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <endian.h>
@@ -358,7 +359,7 @@ static void guard(struct stock_identity *identity)
 	char value[65536];
 	version_text("/etc/knos-config/INPUT_VERSION", identity->stock, sizeof(identity->stock));
 	version_text("/proc/sys/kernel/osrelease", identity->kernel, sizeof(identity->kernel));
-	if (strncmp(identity->kernel, "5.4.", 4)) fail("requires stock Linux 5.4");
+	if (!stock_release(identity->kernel)) fail("requires stock Linux 5.4");
 	text_file("/proc/1/comm", value, sizeof(value));
 	if (strcmp(value, "sh\n") && strcmp(value, "ash\n")) fail("requires PID 1 early shell");
 	text_file("/proc/cmdline", value, sizeof(value));
@@ -472,7 +473,7 @@ static void commit_extent(int fd, int input, uint64_t received, uint64_t offset,
 /* guard() has already verified the PID 1 shell and read-only stock root. */
 static void require_recovery_shell(const struct stock_identity *id)
 {
-	if (id->slot == 'b' && !strcmp(id->kernel, "5.4.238"))
+	if (id->slot == 'b' && stock_release(id->kernel))
 		return;
 	if (id->slot != 'a')
 		fail("unsupported stock recovery shell");

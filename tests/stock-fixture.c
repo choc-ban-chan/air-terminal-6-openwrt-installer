@@ -247,6 +247,8 @@ int execvp(const char *name, char *const args[])
 		if (!strcmp(base, "insmod")) {
 			char target[1024]; snprintf(target, sizeof(target), "../../parameters/%s", simple);
 			if (symlink(target, path)) abort();
+			if (fault && !strcmp(fault, simple))
+				_exit(1);
 		} else if (unlink(path)) abort();
 		_exit(0);
 	}

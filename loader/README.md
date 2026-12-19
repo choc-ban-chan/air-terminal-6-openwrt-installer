@@ -10,7 +10,9 @@ If you are installing or using OpenWrt through the installer rather than auditin
 
 ## Why `kexec` from Stock Linux?
 
-The SoftBank Air Terminal 6 ships with a vendor-signed Little Kernel (LK) bootloader that verifies the stock Linux `5.4.238` kernel in Slot A or Slot B before booting it. Without vendor signing keys, LK will not boot an unsigned OpenWrt kernel directly.
+The SoftBank Air Terminal 6 ships with a vendor-signed Little Kernel (LK) bootloader that verifies the stock Linux `5.4.x` kernel in Slot A or Slot B before booting it. Without vendor signing keys, LK will not boot an unsigned OpenWrt kernel directly.
+
+Modules target Linux `5.4.238`. The release check accepts numeric 5.4 patch levels with optional local suffixes. ABI compatibility with other builds is unverified. S00 uses ordinary `insmod` without force flags.
 
 Rather than replacing the bootloader or relying on leaked test keys, this loader uses the verified stock Slot B kernel as a small, audited launchpad. Very early during Slot B startup—before stock data, Wi-Fi, or network services run—it reads an unsigned OpenWrt FIT kernel and device tree from eMMC, prepares the board state, and hands off execution with `kexec`. That leaves the verified boot chain, bootloaders, Slot A, and calibration partitions untouched while allowing standard OpenWrt `sysupgrade` updates after installation.
 
@@ -25,7 +27,7 @@ Power On
 Preloader (increments retry on warm restart) ──▶ LK (verified boot)
   │
   ▼
-Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39 overlay)
+Stock Slot B Kernel (Linux 5.4.x, root=/dev/mmcblk0p39 overlay)
   │
   ▼
 /etc/rc.d/S00-air6-openwrt ──▶ /usr/libexec/air6-autoboot ──▶ air6-stock-s00
@@ -66,7 +68,7 @@ The loader enters through [`init/init.d/air6-openwrt`](init/init.d/air6-openwrt)
 
 The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` verify that the running environment is an unmodified stock Slot B boot:
 
-- Effective UID is `0`, PID 1 is `procd`, and `/proc/sys/kernel/osrelease` is `5.4.238` for the bundled modules. The installer reports the vendor release string for diagnostics. It does not identify a compatible kernel ABI.
+- Effective UID is `0`, PID 1 is `procd`, and `/proc/sys/kernel/osrelease` matches Linux `5.4.x`. The installer reports the vendor release string for diagnostics. It does not identify a compatible kernel ABI.
 - `/proc/cmdline` contains exactly one `root=/dev/mmcblk0p39`, one `bootslot=b`, and one `init=/etc/preinit`, and contains none of the bypass or override tokens (`air6_bypass=1`, `--`, `rdinit=`, `initcall_blacklist=`, or `initcall-blacklist=`).
 - If `/sys/bootinfo/powerup_reason` is readable, it is neither `kpanic` nor `2sec_reboot_abnormal`.
 - Internal `mmcblk0` is `7667712` sectors of `512` bytes; `p1` (`misc`, start `64`, size `1024`) and `p39` (`rootfs_b`, start `1187904`, size `262144`) match their stock labels, device numbers, and extents.
@@ -149,7 +151,7 @@ After reserving those pages, `stage_kexec()` loads `kexec_mod_arm64.ko` and then
 ```text
 console=ttyS0,115200 root=PARTUUID=<uuid> rootfstype=squashfs rootwait ro
 bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3
-air6_loader.version=1.1.1
+air6_loader.version=1.1.2
 ```
 
 Immediately after confirming `/sys/kernel/kexec_loaded` is `1`, `stage_kexec()` reads the MDMA page report a second time and aborts if the live page set changed, then unloads `air6_mdma_footprint.ko`.
@@ -186,7 +188,7 @@ The descriptor remains open across hardware retirement and `kexec -e`. OpenWrt r
 
 To minimize the window in which hardware is partially torn down, the loader prepares the FIT and stages `kexec_load` *first*. Before staging, `warm_up_lan()` briefly brings `eth0` up (if it was down) and waits up to 3 seconds for link carrier; a missing cable does not prevent boot, and `cleanup()` brings `eth0` back down if handoff is refused.
 
-After staging, `air6_layout()` and `boot_control()` run one final time. If both pass, `transfer()` executes these steps in strict order:
+After staging and watchdog checks, S00 loads `air6_power_retire.ko` before remounting. Init maps registers only. Failure enters staged kernel and module cleanup. Incomplete cleanup requires reset. Then `air6_layout()` and `boot_control()` run one final time. If both pass, `transfer()` executes these steps in strict order:
 
 1. **Read-only quiesce (`quiesce()`):** Calls `sync()`, remounts `/` and `/overlay` read-only, and confirms in `/proc/self/mounts` that `/` (`overlay`) and `/overlay` (`ext4`)—as well as every other `ext4` or `overlay` mount—are `ro`.
 2. **Watchdog takeover (`watchdog_arm()`):** Acquires `mtk-wdt`, configures reset routing and the 31-second timeout, and sends a keepalive (see above).
@@ -195,18 +197,18 @@ After staging, `air6_layout()` and `boot_control()` run one final time. If both 
    - If the endpoints are unavailable, not idle (`14c3:7990` subsystem `14c3:6639` and `14c3:7991`, `enable == 0`, no driver bound), already cold (`0x0004a400`), or fail a preflight check (unknown PAD value, nonzero `RESET_MODE`, other PCI devices present besides the two root ports and endpoints, or GPIO 5 unavailable), it skips the pulse and restores the BAR window selector.
    - Only when `PAD_GPIO` equals `0x000ce400`, `RESET_MODE` (`0x7000532c`) is `0`, `wifi_only()` confirms exactly 4 PCI entries under `0000:`/`0001:`, and GPIO 5 on `10004000.pinctrl` is successfully exported does it write `0x90000000` to `RESET_MODE` (flushing the posted write with a readback, since the register reads back as zero), restore and verify the BAR window selector, unbind `11288000.pcie` (host 1) then `11280000.pcie` (host 0), drive GPIO 5 low for 200 ms then back high (always attempting release high even if the low check or sleep fails), rebind host 0 then host 1, confirm both endpoints returned idle, verify a fresh `0x0004a400` reading, and unexport GPIO 5.
    - A failed armed reset, failed BAR window restore, or failed GPIO release aborts `transfer()` and forces a reset.
-5. **Power domain retirement ([`modules/air6_power_retire.c`](modules/air6_power_retire.c)):** Loads `air6_power_retire.ko`, writes `1` to its `retire` parameter, and retires **MEDSYS**, **NETSYS**, and **SSUSB_TOP** in order (first checking that MDMA is not busy before turning off NETSYS). `stock-s00.c` verifies both SMCCC return codes (`smc_wdt_disable=0` and `smc_rstn_set=0`, issued via `0xc2000528` functions `7` and `1`) and requires `RESULT=RETIRED_OK` before unloading the module.
+5. **Power domain retirement ([`modules/air6_power_retire.c`](modules/air6_power_retire.c)):** Writes `1` to its `retire` parameter, and retires **MEDSYS**, **NETSYS**, and **SSUSB_TOP** in order (first checking that MDMA is not busy before turning off NETSYS). `stock-s00.c` verifies both SMCCC return codes (`smc_wdt_disable=0` and `smc_rstn_set=0`, issued via `0xc2000528` functions `7` and `1`) and requires `RESULT=RETIRED_OK` before unloading the module.
 6. **Final keepalive and jump:** Sends one last `WDIOC_KEEPALIVE` and invokes `kexec -c -e`. Any return closes the watchdog descriptor and triggers `RESET_REQUIRED` (`exit 2`).
 
 ---
 
 ## Checking the Loader Version
 
-The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.1`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
+The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.2`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
 
 - **Offline on the PC:** Run `python3 installer/air6-install.py --version` or `python3 installer/air6-web-ui.py --version` to display both the installer version and bundled loader version without connecting to a device.
 - **Stored loader (from stock early shell):** During inspection, [`agent.c`](../installer-runtime/agent.c) reads up to 13 bytes from `upper/usr/libexec/air6-boot/VERSION` (requiring a regular single-link root-owned `0644` file of 6–12 bytes ending in LF) and reports `loader_version_status` as `available`, `unversioned`, `not_installed`, `invalid`, or `unreadable`. This metadata check is informational only; a matching label does not prove integrity of the kit files.
-- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.1`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Reading `air6_loader.version=1.1.1` over SSH after both a normal boot and a failsafe round trip was **verified on hardware** on one Air Terminal 6.
+- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.2`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Reading `air6_loader.version=1.1.2` over SSH after both a normal boot and a failsafe round trip was **verified on hardware** on one Air Terminal 6.
 
 If the stored version in Slot B and the running version in `/proc/cmdline` differ, the files in `p39` were replaced after the current boot started; the new loader will not execute until the next reboot. Older unversioned kits lack `VERSION` and do not emit `air6_loader.version=`, so absence of the parameter does not identify which earlier version ran.
 
@@ -267,7 +269,7 @@ Because the loader runs as root on every boot inside Slot B, treat changes to `l
 | `/etc/init.d/air6-openwrt` | `START=00` init hook script |
 | `/etc/rc.d/S00-air6-openwrt` | Symlink to `../init.d/air6-openwrt` |
 | `/usr/libexec/air6-autoboot` | Launcher wrapper enforcing the exit `0`/`1`/`126`/`127` vs. forced-reboot boundary |
-| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.1\n`), read-only metadata for inspection |
+| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.2\n`), read-only metadata for inspection |
 | `/usr/libexec/air6-boot/air6-stock-s00` | Main boot loader (links shared FIT reader, storage, reserve, and Wi-Fi reset code) |
 | `/usr/libexec/air6-boot/prepare-air6-board` | Runtime DTB patcher (fixed memory map + `kaslr-seed` + `rng-seed`) |
 | `/usr/libexec/air6-boot/kexec` | Patched `kexec-tools` binary (built without zlib) |
