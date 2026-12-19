@@ -176,7 +176,7 @@ class DeviceTest(unittest.TestCase):
         original = windows(7667712 * 512, 1464384, 6203264)
         installed = original.split(1048576, 1048576, 65536)
         overlay = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64, 'installed': True}
-        state = {'state': 'stock', 'partitions': original.parts, 'overlay': overlay,
+        state = {'state': 'stock', 'partitions': original.parts, 'overlay': overlay, 'fota': {'b': overlay},
                  'p43_usage': {'used_bytes': 0, 'estimated_minimum_bytes': 0}}
         for operation in ('install-backup', 'reflash', 'reflash-verify-failed', 'reflash-gpt-failed'):
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:

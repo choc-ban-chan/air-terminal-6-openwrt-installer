@@ -100,7 +100,7 @@ def p43_usage(session, runtime=None):
     return call_json(session, 'usage43')
 
 
-def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=True, *, for_install=False):
+def device_state(session, require_slot_b, for_install):
     info, windows = device_layout(session)
     parts = windows.parts
     misc = boot_control(session.call('read', 1, 2048, 512)[0])
@@ -110,26 +110,29 @@ def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=Tru
     if require_slot_b and (misc[17] != 15 or misc[18] > 1 or misc[19] != 1):
         raise ValueError('Slot B boot-control profile is not qualified')
     overlay = call_json(session, 'overlay-probe')
-    protected = partition_hashes(session, parts) if verify_hashes else {}
     control = {'preferred_slot': 'a' if misc[12] > misc[17] else 'b',
                'a': dict(priority=misc[12], retry=misc[13], success=misc[14]),
                'b': dict(priority=misc[17], retry=misc[18], success=misc[19])}
-    return dict(info, partitions=parts, protected=protected, overlay=overlay, boot_control=control,
-                p43_usage=p43_usage(session, runtime),
+    return dict(info, partitions=parts, protected={}, overlay=overlay, boot_control=control,
                 state='installed' if overlay['installed'] else 'stock',
                 gpt_front_sha256=hashlib.sha256(windows.front).hexdigest(),
-                gpt_back_sha256=hashlib.sha256(windows.back).hexdigest())
+                gpt_back_sha256=hashlib.sha256(windows.back).hexdigest()), windows
+
+
+def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=False, *, for_install=False):
+    state, windows = device_state(session, require_slot_b, for_install)
+    if verify_hashes:
+        state['protected'] = partition_hashes(session, windows.parts)
+    state['p43_usage'] = p43_usage(session, runtime)
+    return state
 
 
 def device_backup(session, directory, runtime=None):
     directory = Path(directory)
     counter = session.call('write-count')[0]
-    state = device_inspect(session, runtime, require_slot_b=False, verify_hashes=False)
-    windows = disk_windows(session, state['bytes'])
+    state, windows = device_state(session, False, False)
     installed = max(windows.parts) > 43
     installer_layout(windows, installed)
-    if windows.parts != state['partitions']:
-        raise ValueError('layout changed during inspection')
     sizes = backup.inventory(windows.parts)
     state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
     state['protected'] = partition_hashes(session, {2: windows.parts[2]})
@@ -159,7 +162,7 @@ def device_backup(session, directory, runtime=None):
             state['protected'][key[1:]] = row['raw_sha256']
     if session.call('write-count')[0] != counter:
         raise ValueError('device changed during backup')
-    if any(state['overlay'][k] != state['fota']['b'][k] for k in ('prefix_sha256', 'prefix_bytes')):
+    if state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
         raise ValueError('Slot B prefix changed during backup')
     data = {'version': 1, 'kind': kind, 'device': state, 'files': files}
     backup.finish(directory, data)
@@ -397,7 +400,7 @@ def device_install(session, operation):
     write_remote(session, 44, 0, work / 'kernel')
     session.call('verify-payload')
     overlay = call_json(session, 'overlay-install')
-    if overlay['prefix_bytes'] != state['overlay']['prefix_bytes'] or overlay['prefix_sha256'] != state['overlay']['prefix_sha256']:
+    if overlay['prefix_bytes'] != state['overlay']['prefix_bytes'] or overlay['prefix_sha256'] != metadata['device']['fota']['b']['prefix_sha256']:
         raise ValueError('SquashFS prefix changed')
     receipt = dict(version=1, partitions=installed.parts,
                    partition_refresh=refreshed.refresh, data=data,

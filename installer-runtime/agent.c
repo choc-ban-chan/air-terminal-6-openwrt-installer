@@ -634,7 +634,8 @@ static void overlay(enum overlay_op op, char answer[1024])
 	snprintf(root, sizeof(root), "%s/upper", view);
 	int loop = overlay_loop(39, install); char name[64]; loop_name(loop, name);
 	uint64_t prefix = prefix_offset(loop), size; int disk = device(39, O_RDONLY, &size);
-	char before[65], after[65]; extent_hash(disk, 0, prefix, before);
+	char before[65] = "", after[65];
+	if (install) extent_hash(disk, 0, prefix, before);
 	if (mount(name, view, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload")) fail("overlay probe mount failed");
 	view_mounted = true;
 	bool exists = existing_kit();
