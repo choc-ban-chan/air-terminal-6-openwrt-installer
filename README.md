@@ -4,13 +4,13 @@
 
 Install and maintain **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBank Air Terminal 6** without opening the case, without SP Flash Tool, and without vendor signing keys.
 
-> **Release status:** This documentation describes the **Installer `2.0.0` / Loader `1.1.0` candidate package** (not yet publicly released). Review [Verification Status & Limitations](#verification-status--limitations) before running any write operation.
+> **Release status:** This documentation describes the **Installer `2.0.0` / Loader `1.1.1` candidate package** (not yet publicly released). Review [Verification Status & Limitations](#verification-status--limitations) before running any write operation.
 
 ## Before You Start
 
 You need:
 
-- **SoftBank Air Terminal 6** — First-time installation requires stock Slot B `1.01.46` (Linux `5.4.238`). Stock Slot A `1.01.52` can be used for Slot B repair under the conditions described below.
+- **SoftBank Air Terminal 6** — First-time installation requires stock Slot B with Linux `5.4.238`. The installer does not reject a stock firmware release solely by its version number. Kernel modules and the hardware layout still need to match. Other releases have not been verified on hardware.
 - **Computer (macOS, Windows, or Linux)** — Python 3.9+ and a web browser. Standard library only; no `pip install` or administrator/root privileges required.
 - **USB-TTL serial adapter** (e.g., CP2104) — Wired to the **bottom micro-USB port (next to the SIM slot)**. That port carries raw TTL UART (`115200 8N1`, `D-`: RX, `D+`: TX, `GND`: GND). **Never connect a standard micro-USB cable directly between this port and a PC** — doing so may damage the router or your PC.
 - **Ethernet cable** — Connected directly from your computer to **LAN1** with no other devices on the link.
@@ -48,9 +48,9 @@ Both backup types contain 46 `.bin.gz` files plus `manifest.json` (`version: 1`)
    python3 installer/air6-install.py --version
    python3 installer/air6-web-ui.py --version
    ```
-   Both print `Air6 Installer 2.0.0 (Loader 1.1.0)`.
+   Both print `Air6 Installer 2.0.0 (Loader 1.1.1)`.
 2. **Stored loader in Slot B (maintenance screen / `device-inspect`):** Reads the `VERSION` file stored in Slot B's overlay (`p39`). Older loaders have no version metadata (`unversioned`), and a damaged or unexpected file may appear as `invalid` or `unreadable`. **A matching version number alone does not prove file integrity** — run the loader check in **Update Boot Loader** (or `device-loader-update --dry-run`) to compare the full SHA-256 of the installed kit.
-3. **Running loader (after OpenWrt boots):** Check `/proc/cmdline` in OpenWrt for **`air6_loader.version=1.1.0`**. This value is compiled into the loader itself and is not read from the overlay file, so it always identifies the loader that actually started the current boot.
+3. **Running loader (after OpenWrt boots):** Check `/proc/cmdline` in OpenWrt for **`air6_loader.version=1.1.1`**. This value is compiled into the loader itself and is not read from the overlay file, so it always identifies the loader that actually started the current boot.
 
 ### If stored and running versions differ (or no version appears)
 
@@ -61,7 +61,7 @@ Both backup types contain 46 `.bin.gz` files plus `manifest.json` (`version: 1`)
 
 - **Do not flash a direct-reading OpenWrt image on the `v1.0.0` loader.** Updating the PC installer or running OpenWrt `sysupgrade` does not update the loader in Slot B, and LuCI/SSH upgrades do not run installer compatibility checks.
 - The [MT7996 Wi-Fi warm-restart fix](loader/README.md#hardware-quiesce-and-handoff) is included in Loader `1.1.0` (absent in `v1.0.1`).
-- In Installer `2.0.0`, loader updates accept only the single reviewed unversioned legacy release (`PREVIOUS` in `installer/loader_update.py`) or the bundled `1.1.0` kit for re-checking. If unknown or damaged files are detected, stop immediately.
+- Updates accept the reviewed unversioned kit and Loader `1.1.0` by full kit SHA-256. The installer skips an identical bundled kit and rejects unknown or damaged kits.
 
 ---
 
@@ -112,7 +112,7 @@ Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect**
 - **Create Backup** — Saves a new backup (`pre-install-stock` on unmodified stock, or `maintenance-snapshot` after OpenWrt/loader install) and automatically verifies every file.
 - **Restore Stock Firmware** — Uses a `pre-install-stock` backup to remove OpenWrt (`p44`–`p46`) and the Slot B loader, restoring stock `p39` overlay, `p43`, GPT, and original FOTA flags (while keeping current NV partitions).
 - **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot.
-- **Update Boot Loader** — Checks the installed Slot B kit SHA-256 and updates to the bundled Loader `1.1.0` if it matches the reviewed unversioned legacy release.
+- **Update Boot Loader** — Checks the installed Slot B kit and updates a recognized earlier loader to the bundled version.
 - **Reinstall OpenWrt (Reset)** — Clean-reinstalls `sysupgrade.bin` and resets OpenWrt settings while preserving stock firmware, the loader, `p46`, and boot control.
 - **Switch Boot Slot** — Changes next preferred slot (`Slot A` / `Slot B`) or resets pending retry counts.
 - **Write Compatible Image** — Writes a paired OpenWrt `sysupgrade.bin` (with Slot A recovery confirmed) or individual stock partitions with explicit per-file SHA-256s. Public builds do not verify cryptographic signatures.
@@ -124,9 +124,13 @@ Formatting OpenWrt user storage (`p46`) only is available via the CLI (`device-f
 
 ## How Booting Works, Trade-offs & Recovery Mechanisms
 
-1. **Verified Slot B starts first** — Stock LK verifies and boots stock Slot B (`1.01.46`, Linux `5.4.238`).
+1. **Verified Slot B starts first** — Stock LK verifies and boots stock Slot B (Linux `5.4.238`).
 2. **`S00` checks conditions and calls `kexec`** — Before stock Wi-Fi or data services start, the loader validates the boot environment, reads the FIT from `p44`, reserves live memory, resets the MT7996 radio only if warm-retained, retires stock power domains, and starts OpenWrt (root on `p45`).
 3. **Unfinished boots fall back toward stock** — Warm restarts normally increment Slot B's `retry` counter; OpenWrt clears it at `START=99`. At `retry = 3`, `S00` skips `kexec` and leaves stock Slot B running.
+
+**Stop repeated restarts if boot keeps failing.** For example, entering failsafe at `retry = 1` leaves room for one warm restart into OpenWrt at `2`. A successful boot clears the counter. If stock B also fails to finish and the next boot starts with `retry = 4`, the device may select Slot A. Cold starts may leave the counter unchanged.
+
+During normal startup, stock A requests a repair of B if B has at least four outstanding attempts or A itself has not been marked successful. This can replace the loader and prevent automatic OpenWrt startup even with FOTA disabled. The exact write scope is unverified. Keep your pre-install backup and inspect the device through the stock early shell over UART before attempting further normal boots.
 
 For the full chronological walkthrough, invariants, and developer precautions, see **[loader/README.md](loader/README.md)**.
 
@@ -239,7 +243,9 @@ Run `python3 installer/air6-install.py --help` for all options, including offlin
 
 ## Verification Status & Limitations
 
-### Current candidate (`Installer 2.0.0` / `Loader 1.1.0`) — verified on hardware
+### Hardware results with Loader `1.1.0`
+
+The bundled `1.1.1` has not been tested on hardware. The following results apply to the preceding build.
 
 Tested on one Air Terminal 6 (Stock Slot B `1.01.46` / Slot A `1.01.52`, OpenWrt RC1 `8bb33fda0b`, macOS Apple Silicon host):
 
@@ -250,7 +256,7 @@ Tested on one Air Terminal 6 (Stock Slot B `1.01.46` / Slot A `1.01.52`, OpenWrt
 
 ### Current candidate — verified offline / ARM64 Linux VM only
 
-- Full install (`device-setup`), `device-reflash`, `device-format-data`, `device-boot-slot`, `device-fota`, `device-rollback`, `device-selective-restore`, `device-image-write`, Slot A repair flows, injected `sync` failure refusal, unknown/damaged kit refusal, `air6_loader.version=1.1.0` in `/chosen/bootargs` at `kexec_load`, and 3 GiB streaming round trip.
+- Full install (`device-setup`), `device-reflash`, `device-format-data`, `device-boot-slot`, `device-fota`, `device-rollback`, `device-selective-restore`, `device-image-write`, Slot A repair flows, injected `sync` failure refusal, unknown/damaged kit refusal, `air6_loader.version=1.1.1` in `/chosen/bootargs` at `kexec_load`, and 3 GiB streaming round trip.
 - Host unit tests and offline headless Chrome GUI checks on macOS.
 
 ### Earlier release hardware evidence (distinct from `2.0.0` / `1.1.0`)
@@ -262,6 +268,6 @@ Tested on one Air Terminal 6 (Stock Slot B `1.01.46` / Slot A `1.01.52`, OpenWrt
 
 - GUI write workflows and stock restore (`rollback`) on `Installer 2.0.0`.
 - Full first-time install and stock rollback on Windows 11 (`2.0.0`).
-- Hardware watchdog *expiry* recovery during a deliberate OpenWrt hang on Loader `1.1.0`, power-loss recovery, and repeated failsafe tests.
+- Hardware watchdog *expiry* recovery during a deliberate OpenWrt hang on Loader `1.1.1`, power-loss recovery, and repeated failsafe tests.
 - Windows 10, Intel Mac, and physical Linux hosts (unavailable for hardware testing; Linux is tested in an ARM64 VM only).
 - Other Air Terminal 6 hardware revisions or other stock firmware versions.

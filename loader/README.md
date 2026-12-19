@@ -66,7 +66,7 @@ The loader enters through [`init/init.d/air6-openwrt`](init/init.d/air6-openwrt)
 
 The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` verify that the running environment is an unmodified stock Slot B boot:
 
-- Effective UID is `0`, PID 1 is `procd`, `/proc/sys/kernel/osrelease` is `5.4.238`, and `/etc/knos-config/INPUT_VERSION` is `1.01.46`.
+- Effective UID is `0`, PID 1 is `procd`, and `/proc/sys/kernel/osrelease` is `5.4.238` for the bundled modules. The installer reports the vendor release string for diagnostics. It does not identify a compatible kernel ABI.
 - `/proc/cmdline` contains exactly one `root=/dev/mmcblk0p39`, one `bootslot=b`, and one `init=/etc/preinit`, and contains none of the bypass or override tokens (`air6_bypass=1`, `--`, `rdinit=`, `initcall_blacklist=`, or `initcall-blacklist=`).
 - If `/sys/bootinfo/powerup_reason` is readable, it is neither `kpanic` nor `2sec_reboot_abnormal`.
 - Internal `mmcblk0` is `7667712` sectors of `512` bytes; `p1` (`misc`, start `64`, size `1024`) and `p39` (`rootfs_b`, start `1187904`, size `262144`) match their stock labels, device numbers, and extents.
@@ -112,6 +112,10 @@ How the counter advances depends on how the router restarts:
 - **Failsafe or unfinished boot:** Standard OpenWrt failsafe skips `START=99`, leaving `retry` un-cleared. If OpenWrt entered at `retry = 1`, the next warm restart pushes it to `2` (still accepted by `S00`, giving one chance to return to OpenWrt). If it still does not reach `START=99`, the next warm restart pushes `retry` to **`3`**. At `retry = 3`, `S00` declines `kexec` and allows stock Slot B to start normally, which clears the counter.
 - **Repeated stock Slot B failures:** The preloader checks the stored counter before incrementing it. If a boot leaves Slot B at **`retry = 4`**, the preloader can select Slot A on the next boot. A normal stock Slot A startup may then copy its firmware over Slot B. Entering the stock early shell (`init=/bin/sh`) via a warm restart can also increment `retry` without clearing it.
 
+The stock `zmtk_boot_done` script on the reference device calls `ab_image_sync "_b"` during normal A startup if `retry_b > 3` or `success_a != 1`. The call is independent of FOTA. Its exact write set is unverified. Treat the Slot B kernel and root filesystem, including the loader, as potentially replaced. For diagnosis use the stock early shell (`init=/bin/sh`), which does not run the normal init scripts.
+
+Allowing two attempts instead of one trades one stock B recovery opportunity for a warm return from failsafe. With a starting count of zero and one increment per warm boot, stock B can still finish at count 3 or 4 before the preloader checks a stored 4. This assumes the normal stock B boot path is intact.
+
 Automatic fallback is a best-effort safety mechanism, not a guarantee: a cold power cycle may not increment `retry`, an abnormal `powerup_reason` can stop handoff earlier, and `installer/boot.py` models only the BCAB bytes—not the installed loader, payload, or reset reason.
 
 ---
@@ -145,7 +149,7 @@ After reserving those pages, `stage_kexec()` loads `kexec_mod_arm64.ko` and then
 ```text
 console=ttyS0,115200 root=PARTUUID=<uuid> rootfstype=squashfs rootwait ro
 bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3
-air6_loader.version=1.1.0
+air6_loader.version=1.1.1
 ```
 
 Immediately after confirming `/sys/kernel/kexec_loaded` is `1`, `stage_kexec()` reads the MDMA page report a second time and aborts if the live page set changed, then unloads `air6_mdma_footprint.ko`.
@@ -198,11 +202,11 @@ After staging, `air6_layout()` and `boot_control()` run one final time. If both 
 
 ## Checking the Loader Version
 
-The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.0`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
+The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.1`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
 
 - **Offline on the PC:** Run `python3 installer/air6-install.py --version` or `python3 installer/air6-web-ui.py --version` to display both the installer version and bundled loader version without connecting to a device.
 - **Stored loader (from stock early shell):** During inspection, [`agent.c`](../installer-runtime/agent.c) reads up to 13 bytes from `upper/usr/libexec/air6-boot/VERSION` (requiring a regular single-link root-owned `0644` file of 6–12 bytes ending in LF) and reports `loader_version_status` as `available`, `unversioned`, `not_installed`, `invalid`, or `unreadable`. This metadata check is informational only; a matching label does not prove integrity of the kit files.
-- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.0`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Reading `air6_loader.version=1.1.0` over SSH after both a normal boot and a failsafe round trip was **verified on hardware** on one Air Terminal 6.
+- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.1`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Reading `air6_loader.version=1.1.1` over SSH after both a normal boot and a failsafe round trip was **verified on hardware** on one Air Terminal 6.
 
 If the stored version in Slot B and the running version in `/proc/cmdline` differ, the files in `p39` were replaced after the current boot started; the new loader will not execute until the next reboot. Older unversioned kits lack `VERSION` and do not emit `air6_loader.version=`, so absence of the parameter does not identify which earlier version ran.
 
@@ -215,7 +219,7 @@ Updating the PC installer or running OpenWrt `sysupgrade` never modifies the loa
 In Installer `2.0.0`, loader updates are **bundled-only**: there is no separate destination option to save the old loader and no `--restore-kit` command. [`installer/loader_update.py`](../installer/loader_update.py) executes the update as follows:
 
 1. Exports the currently installed kit from Slot B **in memory** over the isolated RAM-agent session and computes the SHA-256 of the normalized archive.
-2. Accepts only the bundled target digest (`kit.tar`) or the single reviewed unversioned legacy release (`PREVIOUS` = `14c8c77e2895e75631a6d79a2dcf7bf934d003f8e0c9a930089b54ed769c608a`). Unknown, incomplete, damaged, or unexpected-mode files are refused.
+2. Accepts only the bundled target or a source kit whose complete digest appears in `SOURCES` in [loader_update.py](../installer/loader_update.py). The reviewed sources are the unversioned kit and Loader `1.1.0`. A version label alone never authorizes an update.
 3. A preview (`--dry-run`) reports `current_sha256`, `target_sha256`, `current_version` (`null` for the unversioned legacy release), `target_version`, and exact `add` / `remove` / `replace` file lists without writing.
 4. On confirmation with both preview digests, [`agent.c`](../installer-runtime/agent.c) verifies `e2fsck -fn`, hashes the `p39` SquashFS prefix and unrelated overlay files, copies the new runtime to a sibling directory (`upper/usr/libexec/.air6-update`), syncs, and swaps it atomically with `upper/usr/libexec/air6-boot` using `renameat2(RENAME_EXCHANGE)`. It then verifies the new active directory, confirms the swapped-out directory matches the exported digest before removing it, runs `e2fsck -fn` again, and confirms unrelated overlay files and the SquashFS prefix are unchanged.
 
@@ -239,7 +243,7 @@ On Loader `1.1.0`, one physical `LEVEL` failsafe round trip was verified on hard
 
 - **OpenWrt fails to finish booting:** Let the watchdog reset or perform warm restarts until Slot B `retry` reaches `3`. `S00` then skips `kexec` and allows stock Slot B to boot normally, clearing `retry` to `0`. Do not rely on repeated cold power cycles alone to advance `retry`.
 - **Loader update interrupted (exit code `6`, power loss, or link drop):** Do **not** retry automatically. Keep power connected, enter the stock early shell via LK (`Ctrl+C` on `app gem_boot`, then `kcmdline append init=/bin/sh`), and inspect both `upper/usr/libexec/air6-boot` and `upper/usr/libexec/.air6-update` inside `p39`'s overlay before deciding how to recover or restore from your stock backup.
-- **Slot B fails to boot stock firmware:** Boot or switch to stock Slot A (`1.01.52`). From a healthy Slot A early shell, you can repair Slot B using `device-loader-update` / `device-reflash` (with `--recovery-backup` taken from B) or `device-selective-restore` without touching Slot A. Note that Slot A installer recovery has been verified in the ARM64 VM; hardware testing from Slot A early shell remains pending.
+- **Slot B fails to boot stock firmware:** Enter the stock Slot A early shell directly, avoiding normal A startup. From a healthy Slot A early shell, you can repair Slot B using `device-loader-update` / `device-reflash` (with `--recovery-backup` taken from B) or `device-selective-restore` without touching Slot A. Note that Slot A installer recovery has been verified in the ARM64 VM; hardware testing from Slot A early shell remains pending.
 
 ---
 
@@ -263,7 +267,7 @@ Because the loader runs as root on every boot inside Slot B, treat changes to `l
 | `/etc/init.d/air6-openwrt` | `START=00` init hook script |
 | `/etc/rc.d/S00-air6-openwrt` | Symlink to `../init.d/air6-openwrt` |
 | `/usr/libexec/air6-autoboot` | Launcher wrapper enforcing the exit `0`/`1`/`126`/`127` vs. forced-reboot boundary |
-| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.0\n`), read-only metadata for inspection |
+| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.1\n`), read-only metadata for inspection |
 | `/usr/libexec/air6-boot/air6-stock-s00` | Main boot loader (links shared FIT reader, storage, reserve, and Wi-Fi reset code) |
 | `/usr/libexec/air6-boot/prepare-air6-board` | Runtime DTB patcher (fixed memory map + `kaslr-seed` + `rng-seed`) |
 | `/usr/libexec/air6-boot/kexec` | Patched `kexec-tools` binary (built without zlib) |
