@@ -12,6 +12,8 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
+import backup
+from backup import checked_device_backup
 from device_gpt import Windows
 from images import MIB, SECTOR, digest, regular
 from upgrade import MEMBER, extract_upgrade
@@ -121,61 +123,74 @@ def device_inspect(session, runtime=None, require_slot_b=True, verify_hashes=Tru
 
 def device_backup(session, directory, runtime=None):
     directory = Path(directory)
-    directory.mkdir(mode=0o700)  # Existing directories are never reused.
-    state = device_inspect(session, runtime)
-    if state['state'] != 'stock' or max(state['partitions']) != 43:
-        raise ValueError('backup requires the original stock layout')
-    total = state['bytes']
+    counter = session.call('write-count')[0]
+    state = device_inspect(session, runtime, require_slot_b=False, verify_hashes=False)
+    windows = disk_windows(session, state['bytes'])
+    installed = max(windows.parts) > 43
+    installer_layout(windows, installed)
+    if windows.parts != state['partitions']:
+        raise ValueError('layout changed during inspection')
+    sizes = backup.inventory(windows.parts)
+    state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
+    state['protected'] = partition_hashes(session, {2: windows.parts[2]})
+    kind = backup.SNAPSHOT if installed or state['overlay']['installed'] else backup.STOCK
+    directory.mkdir(mode=0o700)
     files = {}
-    for name, part, offset, length in (
-            ('gpt-front.bin', 0, 0, 34 * SECTOR),
-            ('gpt-back.bin', 0, total - 33 * SECTOR, 33 * SECTOR),
-            ('p39.bin', 39, 0, state['partitions'][39]['size'] * SECTOR),
-            ('p43.bin', 43, 0, state['partitions'][43]['size'] * SECTOR)):
-        with (directory / name).open('xb') as output:
-            _, checksum = session.call('read', part, offset, length, target=output, limit=length)
-            output.flush()
-            os.fsync(output.fileno())
-        if digest(directory / name) != checksum:
-            raise ValueError('PC backup readback digest differs')
-        files[name] = {'bytes': length, 'sha256': checksum}
-    if files['p39.bin']['sha256'] != state['protected']['39']:
-        raise ValueError('p39 changed during backup')
-    state['p26_fota'] = call_json(session, 'fota-probe', 'a')
-    metadata = {'version': 1, 'device': state, 'files': files}
-    write_json(directory / 'device-backup.json', metadata)
-    checked_device_backup(directory)
-    return metadata
+    for key, size in sizes.items():
+        prefix = None
+        if key in ('p26', 'p39'):
+            probe = state['fota']['a' if key == 'p26' else 'b']
+            prefix = probe['prefix_bytes']
+
+        def send(output, raw):
+            if key.startswith('gpt-'):
+                block = windows.front if key == 'gpt-front' else windows.back
+                raw.update(block)
+                output.write(block)
+            else:
+                args = ('boot-read', key) if key.startswith('boot') else ('read', int(key[1:]), 0, size)
+                session.call(*args, target=output, limit=size, payload_hash=raw)
+
+        row = backup.save_image(directory, key, size, send, prefix)
+        files[key + '.bin.gz'] = row
+        if prefix is not None:
+            probe['prefix_sha256'] = row['squashfs_prefix_sha256']
+        if key.startswith('p') and key != 'p43':
+            state['protected'][key[1:]] = row['raw_sha256']
+    if session.call('write-count')[0] != counter:
+        raise ValueError('device changed during backup')
+    if any(state['overlay'][k] != state['fota']['b'][k] for k in ('prefix_sha256', 'prefix_bytes')):
+        raise ValueError('Slot B prefix changed during backup')
+    data = {'version': 1, 'kind': kind, 'device': state, 'files': files}
+    backup.finish(directory, data)
+    return data
 
 
-def checked_device_backup(directory):
-    directory = Path(directory)
-    regular(directory / 'device-backup.json')
-    data = json.loads((directory / 'device-backup.json').read_text(encoding='utf-8'))
-    if data['version'] != 1 or set(data['files']) != {'gpt-front.bin', 'gpt-back.bin', 'p39.bin', 'p43.bin'}:
-        raise ValueError('invalid device backup manifest')
-    for name, expected in data['files'].items():
-        path = directory / name
-        regular(path)
-        if path.stat().st_size != expected['bytes'] or digest(path) != expected['sha256']:
-            raise ValueError('device backup integrity failure: ' + name)
-    state = data['device']
-    if not {str(n) for n in range(1, 43)}.issubset(state['partitions']) or \
-            set(state['protected']) != {str(n) for n in range(1, 43)}:
-        raise ValueError('backup lacks protected p1..p42 records')
-    windows = Windows(state['bytes'], (directory / 'gpt-front.bin').read_bytes(),
-                      (directory / 'gpt-back.bin').read_bytes())
-    if windows.parts != {int(n): p for n, p in state['partitions'].items()} or \
-            data['files']['p39.bin']['sha256'] != state['protected']['39'] or \
-            data['files']['p39.bin']['bytes'] != windows.parts[39]['size'] * SECTOR or \
-            data['files']['p43.bin']['bytes'] != windows.parts[43]['size'] * SECTOR or \
-            digest(directory / 'gpt-front.bin') != state['gpt_front_sha256'] or \
-            digest(directory / 'gpt-back.bin') != state['gpt_back_sha256']:
-        raise ValueError('device backup metadata differs')
-    prefix = state['overlay']['prefix_bytes']
-    if digest(directory / 'p39.bin', 0, prefix) != state['overlay']['prefix_sha256']:
-        raise ValueError('backup SquashFS prefix differs')
-    return data, windows
+def match_overlay(session, slot, saved):
+    """Allow only the enabled flag to differ, even after an ext4 remount."""
+    part = 26 if slot == 'a' else 39
+    probe = call_json(session, 'fota-probe', slot)
+    data, config = read_fota(session, slot)
+    at = config['offset']
+    original = data[:at] + str(saved['enabled']).encode() + data[at + 1:]
+    if probe['prefix_bytes'] != saved['prefix_bytes'] or probe['other_files_sha256'] != saved['other_files_sha256'] or \
+            probe['config_sha256'] != hashlib.sha256(data).hexdigest() or \
+            saved['config_sha256'] != hashlib.sha256(original).hexdigest() or \
+            session.call('hash', part, 0, saved['prefix_bytes'])[0].decode() != saved['prefix_sha256']:
+        raise ValueError('rollback stock prefix, FOTA or unrelated files differ')
+    return data, config
+
+
+def check_install_source(session, state, saved):
+    if any(state[k] != saved[k] for k in ('bytes', 'slot', 'kernel', 'stock', 'gpt_front_sha256', 'gpt_back_sha256')):
+        raise ValueError('device layout or firmware differs from backup')
+    current = partition_hashes(session, state['partitions'])
+    for n, checksum in current.items():
+        if checksum == saved['protected'][n]:
+            continue
+        if n not in ('26', '39'):
+            raise ValueError('device differs from backup (p' + n + ')')
+        match_overlay(session, 'a' if n == '26' else 'b', saved['fota']['a' if n == '26' else 'b'])
 
 
 def kit_files(kit):
@@ -296,8 +311,8 @@ def stage_tools(session, runtime):
     session._air6_staged_tools = staged
 
 
-def write_remote(session, part, offset, path):
-    expected = digest(path)
+def write_remote(session, part, offset, path, expected=None):
+    expected = expected or digest(path)
     result = session.call('write', part, offset, path.stat().st_size, expected, session.resource(path))[0].decode()
     if result != expected:
         raise ValueError('write readback differs')
@@ -363,20 +378,15 @@ def device_install(session, operation):
     state = device_inspect(session, runtime, verify_hashes=False, for_install=True)
     if state['state'] != 'stock' or max(state['partitions']) != 43:
         raise ValueError('device differs from stock layout, or existing kit; run device-rollback first')
-    if metadata is not None:
-        saved = {k: v for k, v in metadata['device'].items() if k not in ('protected', 'p26_fota')}
-        live = {k: json.loads(json.dumps(state))[k] for k in saved}
-        if live != saved:
-            raise ValueError('device differs from backup, or existing kit; run device-rollback first')
-        # Usage/superblock probes do not detect all changes to user_data.
-        # Keep the verified backup tied to the bytes about to be shrunk.
-        current = session.call('hash', 43, 0, original.parts[43]['size'] * SECTOR)[0].decode()
-        if current != metadata['files']['p43.bin']['sha256']:
-            raise ValueError('user_data differs from the verified backup')
+    check_install_source(session, state, metadata['device'])
     check_shrink_target(sectors, state['p43_usage'])
     stage_tools(session, runtime)
     stage(session, operation.archive, 'kit.tar')
     stage(session, work / 'kernel', 'kernel.fit')
+    # No lock, mount check or write counter proves that user_data stayed unchanged.
+    current = session.call('hash', 43, 0, original.parts[43]['size'] * SECTOR)[0].decode()
+    if current != metadata['files']['p43.bin.gz']['raw_sha256']:
+        raise ValueError('user_data differs from the verified backup')
     session.call('authorize')
     session.call('shrink', sectors)
     refreshed = transaction_gpt(session, original, installed, work)
@@ -402,7 +412,7 @@ def device_install(session, operation):
     return receipt
 
 
-def device_rollback(session, directory, runtime, saved):
+def device_rollback(session, directory, runtime, saved, images):
     metadata, original = saved
     installer_layout(original, installed=False)
     info = call_json(session, 'info')
@@ -431,54 +441,47 @@ def device_rollback(session, directory, runtime, saved):
             if n not in ('1', '26', '39') + stock_runtime and hashes[n] != value]
     if diff:
         raise ValueError('rollback device identity differs (p' + ',p'.join(diff) + ')')
+    restore_a = None
     if hashes['26'] != metadata['device']['protected']['26']:
-        p26_now = call_json(session, 'fota-probe', 'a')
-        p26_saved = metadata['device'].get('p26_fota')
-        if not p26_saved:
-            raise ValueError('rollback cannot verify changed Slot A without saved FOTA probe')
-        if any(p26_now[k] != p26_saved[k] for k in
-               ('prefix_bytes', 'prefix_sha256', 'other_files_sha256')):
-            raise ValueError('rollback Slot A stock prefix or unrelated files differ')
+        saved_a = metadata['device']['fota']['a']
+        data, config = match_overlay(session, 'a', saved_a)
+        if config['enabled'] != saved_a['enabled']:
+            restore_a = data, config
     # The immutable stock SquashFS prefix supplies identity even after a partial p39 install.
-    prefix = metadata['device']['overlay']['prefix_bytes']
-    if session.call('hash', 39, 0, prefix)[0].decode() != metadata['device']['overlay']['prefix_sha256']:
+    prefix = metadata['device']['fota']['b']['prefix_bytes']
+    if session.call('hash', 39, 0, prefix)[0].decode() != metadata['device']['fota']['b']['prefix_sha256']:
         raise ValueError('rollback stock prefix identity differs')
     stage_tools(session, runtime)
     session.call('authorize')
+    if restore_a:
+        edit_fota(session, 'a', *restore_a, saved_a['enabled'], saved_a)
+        hashes['26'] = session.call('hash', 26, 0, original.parts[26]['size'] * SECTOR)[0].decode()
     with tempfile.TemporaryDirectory(prefix='air6-overlay-restore-') as tmp:
         work = Path(tmp)
-        current_prefix = work / 'prefix'
-        with current_prefix.open('xb') as output:
-            session.call('read', 39, 0, prefix, target=output, limit=prefix)
-        with open(Path(directory) / 'p39.bin', 'rb') as original_file, open(current_prefix, 'rb') as current_file:
-            remaining = prefix
-            while remaining:
-                block = original_file.read(min(MIB, remaining))
-                if not block or current_file.read(len(block)) != block:
-                    raise ValueError('p39 prefix bytes differ from backup')
-                remaining -= len(block)
+        with open(images / 'p39.bin', 'rb') as original_file:
+            original_file.seek(prefix)
             tail = work / 'overlay'
             with open(tail, 'xb') as target:
                 shutil.copyfileobj(original_file, target, length=MIB)
         expected = digest(tail)
         result = session.call('restore39', prefix, tail.stat().st_size,
-                              metadata['device']['overlay']['prefix_sha256'], expected,
+                              metadata['device']['fota']['b']['prefix_sha256'], expected,
                               session.resource(tail))[0].decode()
-        if result != expected or session.call('hash', 39, 0, metadata['files']['p39.bin']['bytes'])[0].decode() != metadata['files']['p39.bin']['sha256']:
+        if result != expected:
             raise ValueError('complete p39 restore digest differs')
     with tempfile.TemporaryDirectory(prefix='air6-gpt-rollback-') as tmp:
         refresh = 'not-needed'
         if current.front != original.front or current.back != original.back:
             refresh = transaction_gpt(session, current, original, Path(tmp), reverse=True).refresh
-    write_remote(session, 43, 0, Path(directory) / 'p43.bin')
+    write_remote(session, 43, 0, images / 'p43.bin', metadata['files']['p43.bin.gz']['raw_sha256'])
     session.call('check43')
     after_hashes = partition_hashes(session, original.parts)
     if any(after_hashes[n] != (value if n == '39' else hashes[n])
            for n, value in metadata['device']['protected'].items()):
         raise ValueError('rollback protected partition verification failed')
     receipt = {'version': 1, 'restored': True, 'partition_refresh': refresh,
-               'p39_sha256': metadata['files']['p39.bin']['sha256'],
-               'p43_sha256': metadata['files']['p43.bin']['sha256']}
+               'p39_sha256': metadata['files']['p39.bin.gz']['raw_sha256'],
+               'p43_sha256': metadata['files']['p43.bin.gz']['raw_sha256']}
     # Separate name permits repeated recovery without replacing the original backup.
     write_json(Path(directory) / ('device-restored-' + os.urandom(4).hex() + '.json'), receipt)
     return receipt
@@ -608,42 +611,47 @@ def fota_state(slots):
     return 'disabled' if values == {0} else 'enabled' if values == {1} else 'mixed'
 
 
-def device_fota(session, mode='status'):
-    """Edit only the stored boolean in each slot's offline writable overlay.
+def read_fota(session, slot):
+    data = session.call('fota-read', slot)[0]
+    return data, fota_config(data)
 
-    Run before device-backup. Rollback tolerates a later Slot A FOTA change only
-    when the saved probe verifies its stock prefix and unrelated files.
-    """
+
+def fota_snapshot(session, slot):
+    data, config = read_fota(session, slot)
+    probe = call_json(session, 'fota-probe', slot)
+    if hashlib.sha256(data).hexdigest() != probe['config_sha256']:
+        raise ValueError('FOTA file changed during inspection')
+    return dict(probe, enabled=config['enabled'])
+
+
+def edit_fota(session, slot, data, config, desired, saved=None):
+    if config['enabled'] == desired:
+        return {'enabled': desired, 'changed': False}
+    at = config['offset']
+    expected = hashlib.sha256(data[:at] + str(desired).encode() + data[at + 1:]).hexdigest()
+    result = call_json(session, 'fota-edit', slot, at, hashlib.sha256(data).hexdigest(), desired,
+                       saved['prefix_sha256'] if saved else '-', saved['other_files_sha256'] if saved else '-')
+    if result['config_sha256'] != expected:
+        raise ValueError('FOTA readback differs')
+    return {'enabled': desired, 'changed': True}
+
+
+def device_fota(session, mode='status'):
     if mode not in ('status', 'disable', 'enable'):
         raise ValueError('invalid FOTA mode')
     info, windows = device_layout(session)
     if windows.parts[26]['name'] != 'rootfs_a':
         raise ValueError('expected p26 rootfs_a')
-    slots = {}
-    # Inspect both slots before authorizing either edit.
-    for slot in ('a', 'b'):
-        data = session.call('fota-read', slot)[0]
-        config = fota_config(data)
-        probe = call_json(session, 'fota-probe', slot)
-        if hashlib.sha256(data).hexdigest() != probe['config_sha256']:
-            raise ValueError('FOTA file changed during inspection')
-        slots[slot] = dict(probe, **config)
-    if mode != 'status':
+    # Parse both files before authorizing either change.
+    inputs = {slot: read_fota(session, slot) for slot in ('a', 'b')}
+    slots = {slot: {'enabled': config['enabled'], 'changed': False}
+             for slot, (_, config) in inputs.items()}
+    desired = int(mode == 'enable')
+    if mode != 'status' and any(s['enabled'] != desired for s in slots.values()):
         session.call('authorize')
-        desired = 0 if mode == 'disable' else 1
-        for slot, state in slots.items():
-            result = call_json(session, 'fota-edit', slot, state['offset'],
-                               state['config_sha256'], desired, state['prefix_sha256'])
-            data = session.call('fota-read', slot)[0]
-            current = call_json(session, 'fota-probe', slot)
-            if fota_config(data)['enabled'] != desired or current != result or \
-                    current['config_sha256'] != hashlib.sha256(data).hexdigest() or \
-                    any(current[k] != state[k] for k in ('prefix_bytes', 'prefix_sha256', 'other_files_sha256')):
-                raise ValueError('FOTA readback, prefix or unrelated files differ')
-            slots[slot] = dict(current, enabled=desired, changed=state['enabled'] != desired)
+        for slot, (data, config) in inputs.items():
+            slots[slot] = edit_fota(session, slot, data, config, desired)
         current = disk_windows(session, info['bytes'])
         if current.front != windows.front or current.back != windows.back:
             raise ValueError('FOTA modified GPT')
-    return {'mode': mode, 'status': fota_state(slots), 'slots': slots,
-            'gpt_unchanged': True, 'protected_unchanged': True,
-            'backup_rule': 'Back up after FOTA changes. Rollback of changed Slot A requires a saved FOTA probe.'}
+    return {'mode': mode, 'status': fota_state(slots), 'slots': slots}

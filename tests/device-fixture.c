@@ -20,6 +20,12 @@ static const char *mapped(const char *path, char out[1024])
 	}
 	if (!strncmp(path, "/sys/class/block/mmcblk0", 24)) {
 		const char *name = strrchr(disk, '/');
+		if (!strncmp(path + 24, "boot", 4)) {
+			const char *boot = getenv(path[28] == '0' ? "AIR6_BOOT0" : "AIR6_BOOT1");
+			if (!boot) abort();
+			name = strrchr(boot, '/');
+			path += 5;
+		}
 		if (!name) abort();
 		snprintf(out, 1024, "/sys/class/block/%s%s", name + 1, path + 24); return out;
 	}

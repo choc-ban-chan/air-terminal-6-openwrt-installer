@@ -280,6 +280,7 @@ class WebTest(unittest.TestCase):
                     if not skip:
                         params['backup'] = str(self.work / 'new-backup')
                     calls = Mock()
+                    calls.backup.return_value = None
                     calls.slot.return_value = {'slot': 'b'}
                     with patch.object(web_ui, 'Session', FakeSession), \
                          patch.object(web_ui.device, 'runtime_kit'), patch.object(web_ui.device, 'checked_device_backup'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
@@ -288,7 +289,7 @@ class WebTest(unittest.TestCase):
                          patch.object(web_ui.device, 'extract_upgrade', return_value={'fit_bytes':1024,'minimum_bytes':4096,'recommended_bytes':67108864}), \
                          patch.object(web_ui.device, 'plan_install_layout', return_value=SimpleNamespace(parts={43: {'size': 8}})), \
                          patch.object(web_ui.device, 'device_fota', side_effect=lambda *a: calls.fota()), \
-                         patch.object(web_ui.device, 'device_backup', side_effect=lambda *a: calls.backup()), \
+                         patch.object(web_ui.device, 'device_backup', side_effect=lambda *a: calls.backup() or {'kind': 'pre-install-stock'}), \
                          patch.object(web_ui.device, 'device_install', side_effect=lambda *a: calls.install(*a)), \
                          patch.object(web_ui.device, 'device_boot_slot', side_effect=lambda *a: calls.slot()) as slot:
                         confirmation = self.post('/api/confirm', {'action': 'setup', 'params': params})[1]

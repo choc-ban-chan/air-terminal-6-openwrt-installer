@@ -204,8 +204,8 @@ class DeviceTest(unittest.TestCase):
                     'runtime_kit': work / 'kit.tar', 'extract_upgrade': None, 'stage_tools': None,
                     'check_public_parts': None, 'stage': None,
                     'device_layout': (dict(STOCK_B, bytes=original.total), installed if reflash else original),
-                    'device_inspect': state, 'checked_device_backup': ({'device': json.loads(json.dumps(state)), 'files': {'p43.bin': {'sha256': 'a' * 64}}}, original),
-                    'transaction_gpt': SimpleNamespace(refresh='synthetic'),
+                    'device_inspect': state, 'checked_device_backup': ({'device': json.loads(json.dumps(state)), 'files': {'p43.bin.gz': {'raw_sha256': 'a' * 64}}}, original),
+                    'check_install_source': None, 'transaction_gpt': SimpleNamespace(refresh='synthetic'),
                     'call_json': overlay,
                     'disk_windows': installed,
                 }.items():
@@ -263,7 +263,7 @@ class DeviceTest(unittest.TestCase):
         original = windows(7667712 * 512, 1464384, 6203264)
         probe = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64,
                  'other_files_sha256': 'b' * 64, 'config_sha256': 'c' * 64}
-        cases = ('unchanged', 'fota-only', 'legacy-unchanged', 'missing-probe',
+        cases = ('unchanged', 'fota-only', 'config_sha256',
                  'prefix_bytes', 'prefix_sha256', 'other_files_sha256', 'final-p26-change', 'other-partition',
                  'stock-nv-updated', *('final-nv-change-' + n for n in ('3', '4', '5', '6', '9', '10')))
         for case in cases:
@@ -278,11 +278,14 @@ class DeviceTest(unittest.TestCase):
                 metadata = {'device': {'bytes': original.total, 'protected': protected,
                                       'overlay': {'prefix_bytes': len(prefix), 'prefix_sha256': hashlib.sha256(prefix).hexdigest()}},
                             'files': {'p39.bin': {'bytes': len(stock), 'sha256': protected['39']},
-                                      'p43.bin': {'sha256': device.digest(work / 'p43.bin')}}}
-                if case not in ('missing-probe', 'legacy-unchanged'):
-                    metadata['device']['p26_fota'] = probe.copy()
+                                      'p43.bin.gz': {'raw_sha256': device.digest(work / 'p43.bin')}}}
+                fota = b"config fota 'config'\n option enabled '1'\n"
+                a = dict(probe, config_sha256=hashlib.sha256(fota).hexdigest(), enabled=1)
+                metadata['device']['fota'] = {'a': a, 'b': metadata['device']['overlay']}
+                metadata['files'] = {'p39.bin.gz': {'raw_sha256': protected['39']},
+                                     'p43.bin.gz': {'raw_sha256': device.digest(work / 'p43.bin')}}
                 before = dict(protected, **{'1': 'd' * 64, '39': 'e' * 64})
-                if case not in ('unchanged', 'legacy-unchanged'):
+                if case != 'unchanged':
                     before['26'] = 'f' * 64
                 if case == 'other-partition':
                     before['25'] = '0' * 64
@@ -294,10 +297,14 @@ class DeviceTest(unittest.TestCase):
                     after['26'] = '0' * 64
                 if case.startswith('final-nv-change-'):
                     after[case.removeprefix('final-nv-change-')] = '1' * 64
-                current_probe = dict(probe, config_sha256='d' * 64)
-                if case in ('prefix_bytes', 'prefix_sha256', 'other_files_sha256'):
+                current_probe = a.copy()
+                if case in ('prefix_bytes', 'config_sha256', 'other_files_sha256'):
                     current_probe[case] = 97 if case == 'prefix_bytes' else '0' * 64
                 def call(op, *args, **kwargs):
+                    if op == 'fota-read':
+                        return fota, None
+                    if op == 'hash' and args[0] == 26:
+                        return (b'0' if case == 'prefix_sha256' else b'a') * 64, None
                     if op == 'hash':
                         value = metadata['device']['overlay']['prefix_sha256'] if args[2] == len(prefix) else protected['39']
                         return value.encode(), None
@@ -314,12 +321,12 @@ class DeviceTest(unittest.TestCase):
                 stack.enter_context(patch.object(device, 'partition_hashes', side_effect=[before, after]))
                 stack.enter_context(patch.object(device, 'call_json', side_effect=lambda s, op, *a:
                                                 {'bytes': original.total} if op == 'info' else current_probe))
-                if case in ('unchanged', 'fota-only', 'legacy-unchanged', 'stock-nv-updated'):
-                    self.assertTrue(device.device_rollback(session, work, work, (metadata, original))['restored'])
-                    device.write_remote.assert_called_once_with(session, 43, 0, work / 'p43.bin')
+                if case in ('unchanged', 'fota-only', 'stock-nv-updated'):
+                    self.assertTrue(device.device_rollback(session, work, work, (metadata, original), work)['restored'])
+                    device.write_remote.assert_called_once_with(session, 43, 0, work / 'p43.bin', device.digest(work / 'p43.bin'))
                 else:
                     with self.assertRaisesRegex(ValueError, 'rollback'):
-                        device.device_rollback(session, work, work, (metadata, original))
+                        device.device_rollback(session, work, work, (metadata, original), work)
                     if case != 'final-p26-change' and not case.startswith('final-nv-change-'):
                         self.assertNotIn(unittest.mock.call('authorize'), session.call.call_args_list)
                         device.write_remote.assert_not_called()
@@ -604,16 +611,10 @@ class DeviceTest(unittest.TestCase):
                 closer.join(5)
                 self.assertFalse(closer.is_alive())
 
-    def test_backup_tamper(self):
+    def test_incomplete_backup(self):
         with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / 'device-backup.json').write_text(json.dumps({'version': 1, 'files': {
-                name: {'bytes': 1, 'sha256': '0' * 64} for name in
-                ('gpt-front.bin', 'gpt-back.bin', 'p39.bin', 'p43.bin')}}))
-            for name in ('gpt-front.bin', 'gpt-back.bin', 'p39.bin', 'p43.bin'):
-                (work / name).write_bytes(b'X')
-            with self.assertRaisesRegex(ValueError, 'integrity'):
-                checked_device_backup(work)
+            with self.assertRaises(FileNotFoundError):
+                checked_device_backup(Path(tmp))
 
 
 if __name__ == '__main__':

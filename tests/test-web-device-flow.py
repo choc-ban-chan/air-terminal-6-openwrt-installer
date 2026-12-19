@@ -150,7 +150,6 @@ def main(args):
                     assert state['fota']['status']=='enabled'
                     fota=client.operation('fota',dict(common,mode='disable',wizard=True),env)
                     assert all(slot['enabled']==0 for slot in fota['slots'].values())
-                    prefixes={slot:value['prefix_sha256'] for slot,value in fota['slots'].items()}
                     fixture.copy_image(disk,reference)
                     client.operation('backup',dict(common,backup=str(backup),wizard=True),env)
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
@@ -186,7 +185,7 @@ def main(args):
                     def capture_setup_reference():
                         # Installation cannot start until the backup manifest exists.
                         fixture.copy_image(disk,setup_reference)
-                        assert not (setup_backup/'device-backup.json').exists()
+                        assert not (setup_backup/'manifest.json').exists()
 
                     client.operation('setup',dict(common,backup=str(setup_backup),image=info['image'],
                                                   sha256=args.sha256,p43_sectors=262144,p44_sectors=65536,p45_sectors=262144,
@@ -199,11 +198,14 @@ def main(args):
                     assert state['inspection']['partitions']['44']['size']==65536
                     print('PASS GUI-selected 32 MiB kernel capacity reached the actual partition table',flush=True)
                     client.operation('rollback',dict(common,backup=str(setup_backup)),env)
-                    assert fixture.compare(setup_reference,disk)==536870912
-                    print('PASS single confirmed setup and full-disk rollback',flush=True)
-                    fota=client.operation('fota',dict(common,mode='enable'),env)
-                    assert all(slot['enabled']==1 for slot in fota['slots'].values())
-                    assert prefixes=={slot:value['prefix_sha256'] for slot,value in fota['slots'].items()}
+                    # A one-byte A edit also updates ext4 accounting. Compare the
+                    # immutable prefix and every byte outside the A overlay.
+                    assert flow.read_at(disk,0,5*1024*1024)==flow.read_at(setup_reference,0,5*1024*1024)
+                    assert flow.installer.digest(disk,33*1024*1024)==flow.installer.digest(setup_reference,33*1024*1024)
+                    state=client.operation('inspect',common,env)
+                    assert state['fota']['status']=='enabled'
+                    assert all(s['enabled']==1 for s in state['fota']['slots'].values())
+                    print('PASS setup backup before FOTA, original flags restored, all bytes outside A ext4 match',flush=True)
                     pc.terminate();pc.wait(timeout=15)
                     assert pc.returncode==0
                     errors.seek(0);assert client.token not in errors.read()
@@ -220,4 +222,5 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('runtime','kit','device-fixture','sysupgrade'):parser.add_argument('--'+name,required=True,type=Path)
     parser.add_argument('--sha256',required=True)
-    main(parser.parse_args())
+    with fixture.boot_areas():
+        main(parser.parse_args())

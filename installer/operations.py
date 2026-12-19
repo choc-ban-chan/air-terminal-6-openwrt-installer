@@ -5,6 +5,7 @@ import os
 import re
 from pathlib import Path
 
+import backup
 import device
 from images import digest
 from fit import kernel_sectors
@@ -15,7 +16,7 @@ WRITES = {
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
     'reflash': ['p44', 'p45 and settings', 'p1 BCAB'],
-    'rollback': ['p39 overlay', 'GPT', 'p43', 'p44..46 contents'],
+    'rollback': ['p26 FOTA flag if changed', 'p39 overlay', 'GPT', 'p43', 'p44..46 contents'],
     'boot-slot': ['p1 BCAB'], 'format-data': ['p46'],
     'fota': ['p26 and p39 FOTA flags'],
 }
@@ -113,7 +114,9 @@ class Operation:
             if digest(self.runtime / name) != rows[name]:
                 raise ValueError('RAM runtime digest differs: ' + name)
         if action in ('install', 'rollback'):
-            self.saved = device.checked_device_backup(self.backup)
+            self.saved = device.checked_device_backup(self.backup, work if action == 'rollback' else None)
+            if self.saved[0]['kind'] != backup.STOCK:
+                raise ValueError('Select a pre-install stock backup. A maintenance snapshot cannot restore stock.')
         if action in ('setup', 'install', 'reflash'):
             self.archive = device.runtime_kit(runtime, kit if action != 'reflash' else None)
             self.fit = device.extract_upgrade(image(params['image']), params['sha256'], work)
@@ -129,12 +132,14 @@ class Operation:
         _, original = device.device_layout(session)
         planned = device.plan_install_layout(original, self.fit, self.work / 'root', *self.sizes)
         device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
-        device.device_backup(session, self.backup, self.runtime)
+        saved = device.device_backup(session, self.backup, self.runtime)
+        if saved['kind'] != backup.STOCK:
+            raise ValueError('Expected a stock backup')
         finished('backup')
         if self.params['prevent_updates']:
             device.device_fota(session, 'disable')
             finished('fota')
-        self.saved = device.checked_device_backup(self.backup)
+        self.saved = saved, original
         device.device_install(session, self)
         finished('install')
         result = device.device_boot_slot(session, 'b')
@@ -152,11 +157,11 @@ class Operation:
             return self.setup(session, finished)
         if action == 'backup':
             result = device.device_backup(session, self.backup, self.runtime)
-            return {'version': result['version'], 'files': len(result['files'])}
+            return {'version': result['version'], 'files': len(result['files']), 'kind': result['kind']}
         if action == 'install':
             return device.device_install(session, self)
         if action == 'rollback':
-            return device.device_rollback(session, self.backup, self.runtime, self.saved)
+            return device.device_rollback(session, self.backup, self.runtime, self.saved, self.work)
         if action == 'reflash':
             return device.device_reflash(session, self)
         if action == 'format-data':

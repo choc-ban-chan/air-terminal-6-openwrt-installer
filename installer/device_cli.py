@@ -21,7 +21,7 @@ def run(args, work):
     action = args.action.removeprefix('device-')
     if action == 'verify':
         saved, _ = device.checked_device_backup(args.backup)
-        return {'verified': True, 'version': saved['version'], 'files': len(saved['files'])}
+        return {'verified': True, 'kind': saved['kind'], 'version': saved['version'], 'files': len(saved['files'])}
     params = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()
               if v is not None and k not in ('action', 'kit', 'runtime', 'json', 'yes', 'bootstrap_file')}
     if 'sysupgrade' in params:

@@ -203,12 +203,9 @@ static void result(const char *id, const char *status, int source, uint64_t offs
 	if (response_header(fd)) fail("unexpected result body");
 	close(fd);
 }
-static void partition_path(unsigned int part, char path[640])
+static void block_path(const char *suffix, char path[640])
 {
-	char sysfs[128], number_text[64], suffix[32];
-	if (part > 128) fail("invalid partition");
-	if (part) snprintf(suffix, sizeof(suffix), "p%u", part);
-	else suffix[0] = 0;
+	char sysfs[128], number_text[64];
 	snprintf(sysfs, sizeof(sysfs), "/sys/class/block/mmcblk0%s/dev", suffix);
 	text_file(sysfs, number_text, sizeof(number_text));
 	unsigned int a, b;
@@ -222,6 +219,27 @@ static void partition_path(unsigned int part, char path[640])
 	} else if (errno != ENOENT) fail("private block node lookup failed");
 	if (mknod(path, S_IFBLK | 0600, dev)) fail("private block node creation failed");
 }
+static void partition_path(unsigned int part, char path[640])
+{
+	char suffix[32] = "";
+	if (part > 128) fail("invalid partition");
+	if (part) snprintf(suffix, sizeof(suffix), "p%u", part);
+	block_path(suffix, path);
+}
+
+/* Boot areas have no write command and no partition-number aliases. */
+static int boot_area(const char *name)
+{
+	if (strcmp(name, "boot0") && strcmp(name, "boot1")) fail("invalid boot area");
+	char path[640];
+	block_path(name, path);
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	uint64_t bytes;
+	if (fd < 0 || ioctl(fd, BLKGETSIZE64, &bytes) || bytes != 4 * CHUNK)
+		fail("unexpected boot area size");
+	return fd;
+}
+
 static int device(unsigned int part, int flags, uint64_t *size)
 {
 	char name[640]; partition_path(part, name);
@@ -907,17 +925,24 @@ static void clean_view(void)
 	if (umount(view)) fail("overlay clean unmount failed");
 	view_mounted = false;
 }
-static void fota_probe(int disk, uint64_t prefix, char answer[1024])
+static void other_files(char digest[65])
 {
-	char prefix_hash[65], file_hash[65], others[65];
-	extent_hash(disk, 0, prefix, prefix_hash);
-	int file = fota_file(false); struct stat st;
-	if (fstat(file, &st)) fail("FOTA file stat failed");
-	extent_hash(file, 0, (uint64_t)st.st_size, file_hash); close(file);
-	struct hash tree = hash_initial(); tree_hash(view, "", &tree, 0); hex_digest(&tree, others);
-	snprintf(answer, 1024, "{\"prefix_bytes\":%" PRIu64 ",\"prefix_sha256\":\"%s\",\"config_sha256\":\"%s\",\"other_files_sha256\":\"%s\"}",
-		prefix, prefix_hash, file_hash, others);
+	struct hash tree = hash_initial();
+	tree_hash(view, "", &tree, 0);
+	hex_digest(&tree, digest);
 }
+
+static size_t read_config(int file, unsigned char content[65536], char digest[65])
+{
+	struct stat st;
+	if (fstat(file, &st) || st.st_size <= 0 || st.st_size > 65536 ||
+	    pread(file, content, st.st_size, 0) != st.st_size) fail("FOTA read failed");
+	struct hash hash = hash_initial();
+	hash_update(&hash, content, st.st_size);
+	hex_digest(&hash, digest);
+	return (size_t)st.st_size;
+}
+
 /* Independently restrict the C writer to the named UCI boolean as well. */
 static size_t fota_boolean_offset(const unsigned char *content, size_t length)
 {
@@ -956,50 +981,57 @@ static void fota(const char *id, const char *op, char **fields, char answer[1024
 	uint64_t start, sectors; char label[73];
 	if (!gpt_entry(part, &start, &sectors, label) || strcmp(label, part == 26 ? "rootfs_a" : "rootfs_b")) fail("FOTA partition identity differs");
 	int loop = overlay_loop(part, edit); uint64_t prefix = prefix_offset(loop), size;
-	int disk = device(part, O_RDONLY, &size);
 	fota_mount(loop, false);
+	int file = fota_file(false);
+	unsigned char content[65536];
+	char config[65], others[65], prefix_hash[65] = "";
+	size_t length = read_config(file, content, config);
+	close(file);
 	if (!strcmp(op, "fota-read")) {
-		int file = fota_file(false); struct stat st;
-		if (fstat(file, &st)) fail("FOTA file stat failed");
-		result(id, "ok", file, 0, (uint64_t)st.st_size, NULL); close(file);
+		result(id, "ok", -1, 0, length, (const char *)content);
 	} else {
-		fota_probe(disk, prefix, answer);
+		other_files(others);
 		if (edit) {
-			char before[1024]; strcpy(before, answer);
-			int file = fota_file(false); struct stat st;
-			if (fstat(file, &st)) fail("FOTA stat failed");
-			size_t length = (size_t)st.st_size; unsigned char content[65536];
-			if (pread(file, content, length, 0) != (ssize_t)length) fail("FOTA read failed");
-			char hash[65]; extent_hash(file, 0, length, hash); close(file);
-			uint64_t at = number(fields[3]); const char *value = fields[5];
-			char prefix_hash[65]; extent_hash(disk, 0, prefix, prefix_hash);
-			if (strcmp(hash, fields[4]) || strcmp(prefix_hash, fields[6]) || at >= length ||
-			    at != fota_boolean_offset(content, length) ||
-			    strlen(value) != 1 || (*value != '0' && *value != '1') ||
-			    (content[at] != '0' && content[at] != '1')) fail("FOTA preimage differs");
-			if (content[at] != (unsigned char)*value) {
-				clean_view(); fota_mount(loop, true);
-				file = fota_file(true); char current[65]; extent_hash(file, 0, length, current);
-				if (strcmp(current, hash)) fail("FOTA changed before edit");
-				content[at] = (unsigned char)*value;
-				if (pwrite(file, value, 1, (off_t)at) != 1 || fsync(file)) fail("FOTA write failed");
-				struct hash expected = hash_initial(); hash_update(&expected, content, length); hex_digest(&expected, hash);
-				extent_hash(file, 0, length, current); close(file);
-				if (strcmp(hash, current) || syncfs(loop)) fail("FOTA flush or readback failed");
-				clean_view(); fota_mount(loop, false);
-			}
-			file = fota_file(false); char current[65]; extent_hash(file, 0, length, current); close(file);
-			if (strcmp(current, hash)) fail("FOTA final ro readback failed");
-			fota_probe(disk, prefix, answer);
-			/* Exclude only config_sha256 when comparing both prefix and other files. */
-			char *a = strstr(before, "\"config_sha256\":\""); char *b = strstr(answer, "\"config_sha256\":\"");
-			if (!a || !b) fail("FOTA probe invalid");
-			memset(a + 17, '0', 64); memset(b + 17, '0', 64);
-			if (strcmp(before, answer)) fail("FOTA changed prefix or unrelated files");
-			fota_probe(disk, prefix, answer);
+			uint64_t at = number(fields[3]);
+			const char *value = fields[5];
+			if (strcmp(config, fields[4]) || at >= length || at != fota_boolean_offset(content, length) ||
+			    strlen(value) != 1 || (*value != '0' && *value != '1') || content[at] == *value)
+				fail("FOTA preimage differs");
+			int disk = device(part, O_RDONLY, &size);
+			extent_hash(disk, 0, prefix, prefix_hash);
+			if ((strcmp(fields[6], "-") && strcmp(fields[6], prefix_hash)) ||
+			    (strcmp(fields[7], "-") && strcmp(fields[7], others)))
+				fail("FOTA backup preimage differs");
+			clean_view();
+			fota_mount(loop, true);
+			file = fota_file(true);
+			char current[65];
+			if (read_config(file, content, current) != length || strcmp(current, config))
+				fail("FOTA changed before edit");
+			content[at] = *value;
+			struct hash expected = hash_initial();
+			hash_update(&expected, content, length);
+			hex_digest(&expected, config);
+			if (pwrite(file, value, 1, (off_t)at) != 1 || fsync(file) || syncfs(file))
+				fail("FOTA write or sync failed");
+			close(file);
+			clean_view();
+			fota_mount(loop, false);
+			file = fota_file(false);
+			if (read_config(file, content, current) != length || strcmp(config, current))
+				fail("FOTA final ro readback failed");
+			close(file);
+			other_files(current);
+			if (strcmp(others, current)) fail("FOTA changed unrelated files");
+			extent_hash(disk, 0, prefix, current);
+			close(disk);
+			if (strcmp(prefix_hash, current)) fail("FOTA changed stock prefix");
 		}
+		snprintf(answer, 1024, "{\"prefix_bytes\":%" PRIu64 ",\"prefix_sha256\":\"%s\","
+			 "\"config_sha256\":\"%s\",\"other_files_sha256\":\"%s\"}",
+			 prefix, prefix_hash, config, others);
 	}
-	clean_view(); close(disk);
+	clean_view();
 	if (ioctl(loop, LOOP_CLR_FD, 0)) fail("FOTA loop detach failed");
 	close(loop); overlay_fd = -1;
 }
@@ -1064,6 +1096,14 @@ int main(int argc, char **argv)
 			}
 			for (char *p = label; *p; p++) if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) fail("unsupported partition name");
 			snprintf(answer, sizeof(answer), "{\"start\":%" PRIu64 ",\"size\":%" PRIu64 ",\"name\":\"%s\"}", number(start), number(count_text), label);
+		} else if (!strcmp(op, "boot-read") && count == 3) {
+			int fd = boot_area(fields[2]);
+			result(id, "ok", fd, 0, 4 * CHUNK, NULL);
+			close(fd);
+			current_id = NULL;
+			continue;
+		} else if (!strcmp(op, "write-count") && count == 2) {
+			snprintf(answer, sizeof(answer), "%" PRIu64, writes("/sys/class/block/mmcblk0/stat"));
 		} else if ((!strcmp(op, "read") || !strcmp(op, "hash")) && count == 5) {
 			uint64_t size, offset = number(fields[3]), bytes = number(fields[4]);
 			int fd = device((unsigned int)number(fields[2]), O_RDONLY, &size);
@@ -1098,7 +1138,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(op, "format-data") && count == 2) {
             format_data(answer);
         } else if (((!strcmp(op, "fota-read") || !strcmp(op, "fota-probe")) && count == 3) ||
-                   (!strcmp(op, "fota-edit") && count == 7)) {
+                   (!strcmp(op, "fota-edit") && count == 8)) {
             fota(id, op, fields, answer);
             if (!strcmp(op, "fota-read")) { current_id = NULL; continue; }
         } else if (!strcmp(op, "shrink") && count == 3) {

@@ -11,7 +11,8 @@ import stat
 import subprocess
 import sys
 import tempfile
-from contextlib import nullcontext
+from contextlib import nullcontext, contextmanager, ExitStack
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,11 +20,26 @@ sys.path.insert(0, str(ROOT / 'installer'))
 from images import copy_image, compare
 from device_transport import Session
 from device import boot_control
+from backup import NAMES
 spec = importlib.util.spec_from_file_location('flow', ROOT / 'tests/test-flow.py')
 flow = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(flow)
 original_run = flow.run
 base_synthetic_disk = flow.synthetic_disk
+
+
+@contextmanager
+def boot_areas():
+    with ExitStack() as stack:
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        for n in range(2):
+            path = work / str(n)
+            with path.open('wb') as output:
+                output.write(bytes([n + 1]))
+                output.truncate(4 * 1024 * 1024)
+            disk = stack.enter_context(flow.installer.loop(path))
+            stack.enter_context(patch.dict(os.environ, {f'AIR6_BOOT{n}': disk}))
+        yield
 
 
 def device_session(action, loop, work, args, backup=None, expected=0, extra=None, mounted=False, mount_case='ro', reason=None):
@@ -154,7 +170,7 @@ def synthetic_device_disk(work):
     command = ['sgdisk', '-a1']
     for i, n in enumerate(n for n in range(2, 43) if n not in (26, 39)):
         start = 1100 + i * 16
-        command += [f'-n{n}:{start}:{start + 7}', f'-c{n}:protected_{n}']
+        command += [f'-n{n}:{start}:{start + 7}', f'-c{n}:{NAMES[n - 1]}']
     original_run(*command, disk, capture=True)
     return disk, retained
 
@@ -368,6 +384,15 @@ def main(args):
                     reference.unlink()
                     copy_image(disk, reference)
                     device_session('device-backup', loop, work, args, backup)
+                    metadata = json.loads((backup / 'manifest.json').read_text())
+                    assert metadata['kind'] == 'pre-install-stock' and len(metadata['files']) == 46
+                    assert metadata['files']['boot0.bin.gz']['raw_sha256'] != metadata['files']['boot1.bin.gz']['raw_sha256']
+                    subprocess.run(['sha256sum', '-c', '--quiet', 'SHA256SUMS'], cwd=backup, check=True)
+                    verify = subprocess.run([sys.executable, str(ROOT / 'tests/device-host-fixture.py'),
+                                             str(ROOT / 'installer/air6-install.py'), 'device-verify', str(backup), '--json'],
+                                            check=True, capture_output=True)
+                    assert json.loads(verify.stdout)['verified']
+                    print('PASS 46 gzip files, stock manifest, distinct boot areas and CLI verification', flush=True)
                 return ''
             if action == 'install':
                 with flow.installer.loop(disk) as loop:
@@ -384,10 +409,10 @@ def main(args):
                     wrong = list(extra)
                     wrong[3] = damaged
                     device_session('device-install', loop, work, args, backup, expected=1, extra=wrong)
-                    manifest = backup / 'device-backup.json'
+                    manifest = backup / 'manifest.json'
                     original_manifest = manifest.read_bytes()
                     metadata = json.loads(original_manifest)
-                    metadata['files']['p43.bin']['sha256'] = '0' * 64
+                    metadata['files']['p43.bin.gz']['raw_sha256'] = '0' * 64
                     manifest.write_text(json.dumps(metadata))
                     try:
                         device_session('device-install', loop, work, args, backup, expected=1, extra=extra)
@@ -426,6 +451,11 @@ def main(args):
                 return ''
             if action == 'rollback':
                 with flow.installer.loop(disk) as loop:
+                    snapshot = work / 'snapshot'
+                    device_session('device-backup', loop, work, args, snapshot)
+                    assert json.loads((snapshot / 'manifest.json').read_text())['kind'] == 'maintenance-snapshot'
+                    device_session('device-rollback', loop, work, args, snapshot, expected=1, reason='maintenance snapshot')
+                    print('PASS installed snapshot cannot replace stock backup', flush=True)
                     maintenance(loop, work)
                     if args.layout == 'four':
                         data_view = work / 'p46-view'; data_view.mkdir()
@@ -507,4 +537,5 @@ if __name__ == '__main__':
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--layout', choices=('three', 'four'), default='four')
     parser.add_argument('--p44-sectors', type=int, default=65536)
-    main(parser.parse_args())
+    with boot_areas():
+        main(parser.parse_args())

@@ -3,6 +3,8 @@
 """Backup stream and offline format regression tests."""
 import hashlib
 import io
+import tempfile
+import gzip
 import sys
 import unittest
 from email.message import Message
@@ -10,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
 from device_transport import PayloadHash, receive
+import backup
 
 
 class TransferTest(unittest.TestCase):
@@ -49,6 +52,38 @@ class TransferTest(unittest.TestCase):
         headers['Content-Length'] = '71'
         with self.assertRaises(ValueError):
             read(frame)
+
+
+class ArchiveTest(unittest.TestCase):
+    def test_corruption_and_length(self):
+        data = b'x' * 65536 + b'y' * 23
+        def send(output, raw):
+            output.write(data)
+            raw.update(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            row = backup.save_image(directory, 'p26', len(data), send, 65536)
+            path = directory / 'p26.bin.gz'
+            image = path.read_bytes()
+            self.assertEqual(gzip.decompress(image), data)
+            self.assertEqual(row['stored_sha256'], hashlib.sha256(image).hexdigest())
+            self.assertEqual(row['raw_sha256'], hashlib.sha256(data).hexdigest())
+            backup.unpack(path, row, len(data))
+            for field in ('raw_sha256', 'squashfs_prefix_sha256', 'raw_bytes', 'squashfs_prefix_bytes'):
+                with self.assertRaises(ValueError):
+                    backup.unpack(path, dict(row, **{field: 1}), len(data))
+            with self.assertRaises(FileExistsError):
+                backup.save_image(directory, 'p26', len(data), send, 65536)
+            for damaged in (image[:-1], image[:10], image[:-2] + b'xx', gzip.compress(data + b'!'),
+                            gzip.compress(data[:-1]), gzip.compress(b'x' * len(data))):
+                path.write_bytes(damaged)
+                with self.assertRaises(ValueError):
+                    backup.unpack(path, row, len(data))
+                with self.assertRaises(ValueError):
+                    backup.check_stored(directory, {'files': {path.name: row}})
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                backup.check_stored(directory, {'files': {path.name: row}})
 
 
 if __name__ == '__main__':
