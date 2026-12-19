@@ -224,11 +224,11 @@ def validate_kit(kit):
     required = {'air6-fit', 'air6-stock-s00', 'prepare-air6-board',
                 'kexec', 'redir.so', 'partx', 'kexec_mod.ko', 'kexec_mod_arm64.ko',
                 'air6_watchdog.ko', 'air6_mdma_footprint.ko', 'air6_power_retire.ko'}
-    if not required.issubset(entries):
-        raise ValueError('release kit is incomplete')
+    if entries.keys() != required:
+        raise ValueError('unexpected or missing release kit files')
     expected = {base + n for n in entries} | {base + 'SHA256SUMS', 'usr/libexec/air6-autoboot',
                 'etc/init.d/air6-openwrt', 'etc/rc.d/S00-air6-openwrt'}
-    if set(files) != expected or 'gpt.sha256' in entries or 'root.partuuid' in entries:
+    if set(files) != expected:
         raise ValueError('use a release kit without device-specific pins')
     executables = {base + name for name in ('air6-fit', 'air6-stock-s00',
                                             'prepare-air6-board', 'kexec', 'partx')}

@@ -453,6 +453,17 @@ class DeviceTest(unittest.TestCase):
             kit_archive(other, mismatch)
             with self.assertRaisesRegex(ValueError, 'permissions'):
                 validate_kit(mismatch)
+            # Even a correctly hashed extra must not enter the release kit.
+            base = 'usr/libexec/air6-boot/'
+            for stale in ('air6-fdt-reserve', 'air6_b01_retire.ko'):
+                extra = kit_files(path)
+                extra[base + stale] = (b'stale', None, 0o755)
+                sums, link, mode = extra[base + 'SHA256SUMS']
+                entry = hashlib.sha256(b'stale').hexdigest() + '  ./' + stale + '\n'
+                extra[base + 'SHA256SUMS'] = (sums + entry.encode(), link, mode)
+                kit_archive(extra, mismatch)
+                with self.assertRaisesRegex(ValueError, 'unexpected'):
+                    validate_kit(mismatch)
             manifest.write_text('0' * 64 + '  ./kit.tar\n')
             with self.assertRaisesRegex(ValueError, 'digest'):
                 device.runtime_kit(path.parent, kit)
