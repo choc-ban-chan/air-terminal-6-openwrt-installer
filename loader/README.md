@@ -110,7 +110,7 @@ How the counter advances depends on how the router restarts:
 - **Cold power-on:** `retry` may remain unchanged (for example, staying at `0`), so repeated cold power cycles do not reliably trigger fallback.
 - **Normal OpenWrt completion:** When OpenWrt finishes booting normally, `/etc/init.d/bootcount` (`START=99`) clears Slot B's `retry` counter back to `0`.
 - **Failsafe or unfinished boot:** Standard OpenWrt failsafe skips `START=99`, leaving `retry` un-cleared. If OpenWrt entered at `retry = 1`, the next warm restart pushes it to `2` (still accepted by `S00`, giving one chance to return to OpenWrt). If it still does not reach `START=99`, the next warm restart pushes `retry` to **`3`**. At `retry = 3`, `S00` declines `kexec` and allows stock Slot B to start normally, which clears the counter.
-- **Repeated stock Slot B failures:** If stock Slot B itself fails repeatedly and `retry` reaches **`4`**, LK can switch to Slot A. Entering the stock early shell (`init=/bin/sh`) via a warm restart can also increment `retry` without clearing it.
+- **Repeated stock Slot B failures:** The preloader checks the stored counter before incrementing it. If a boot leaves Slot B at **`retry = 4`**, the preloader can select Slot A on the next boot. A normal stock Slot A startup may then copy its firmware over Slot B. Entering the stock early shell (`init=/bin/sh`) via a warm restart can also increment `retry` without clearing it.
 
 Automatic fallback is a best-effort safety mechanism, not a guarantee: a cold power cycle may not increment `retry`, an abnormal `powerup_reason` can stop handoff earlier, and `installer/boot.py` models only the BCAB bytes—not the installed loader, payload, or reset reason.
 

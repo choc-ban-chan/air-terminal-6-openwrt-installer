@@ -87,9 +87,12 @@ class GuiIntegrationTest(unittest.TestCase):
 
     def test_all_warning_codes_and_plan_contracts(self):
         sha = 'a' * 64
+        stock = self.work / 'stock'
+        stock.mkdir()
+        (stock / 'manifest.json').write_text('{"kind":"pre-install-stock"}')
         cases = [
             ('backup', {'listen': '127.0.0.1', 'backup': str(self.work / 'bk')}, ['KEEP_BACKUP_PRIVATE']),
-            ('rollback', {'listen': '127.0.0.1', 'backup': str(self.work / 'bk')}, ['P46_WILL_BE_ERASED_IF_PRESENT']),
+            ('rollback', {'listen': '127.0.0.1', 'backup': str(stock)}, ['P46_WILL_BE_ERASED_IF_PRESENT']),
             ('selective-restore', {'listen': '127.0.0.1', 'target': 'p39', 'backup': str(self.work / 'bk'), 'recovery_slot': 'a'},
              ['REPLACES_B_OVERLAY_AND_LOADER', 'MIXED_SLOT_VERSION_RISK', 'SIGNATURE_NOT_CHECKED']),
             ('image-write', {'listen': '127.0.0.1', 'target': 'p38', 'backup': str(self.work / 'bk'), 'recovery_slot': 'a',
