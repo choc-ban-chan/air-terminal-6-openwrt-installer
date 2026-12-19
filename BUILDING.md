@@ -118,7 +118,7 @@ late as possible, in this order.
 | Watchdog | Take over from `procd` if active. Verify the 31-second timeout and feed the watchdog before transfer. If boot stalls, the watchdog resets the whole board. |
 | Ethernet and USB | Bring `eth0` down after LAN warm-up. Unbind the stock `xhci-mtk` and `mtu3` controllers and check that they detached before changing power domains. |
 | Wi-Fi | Check the idle radio and reset it only in the known warm state described below. |
-| Power domains | [air6_b01_retire](loader/modules/air6_b01_retire.c) applies the protection and power-down sequences for MEDSYS, NETSYS and SSUSB_TOP in order. The loader checks both secure monitor return codes and requires `RETIRED_OK` before proceeding. |
+| Power domains | [air6_power_retire](loader/modules/air6_power_retire.c) applies the protection and power-down sequences for MEDSYS, NETSYS and SSUSB_TOP in order. The loader checks both secure monitor return codes and requires `RETIRED_OK` before proceeding. |
 
 #### Why the MT7996 sometimes needs a reset
 
@@ -251,7 +251,7 @@ The boot loader resolves `openwrt_kernel` and `openwrt_rootfs` by GPT partition 
 | `/usr/libexec/air6-boot/kexec` | Patched `kexec-tools` binary |
 | `/usr/libexec/air6-boot/redir.so` | `LD_PRELOAD` helper for `kexec_mod` |
 | `/usr/libexec/air6-boot/partx` | Static `util-linux` GPT `PARTUUID` reader |
-| `/usr/libexec/air6-boot/*.ko` (5 modules) | `kexec_mod.ko`, `kexec_mod_arm64.ko`, `air6_watchdog.ko`, `air6_mdma_footprint.ko`, `air6_b01_retire.ko` |
+| `/usr/libexec/air6-boot/*.ko` (5 modules) | `kexec_mod.ko`, `kexec_mod_arm64.ko`, `air6_watchdog.ko`, `air6_mdma_footprint.ko`, `air6_power_retire.ko` |
 
 *(The release kit also includes standalone `air6-fit` and `SHA256SUMS`, which are used by the installer rather than automatic boot.)*
 
@@ -311,7 +311,7 @@ python3 tests/test-device.py -v
 python3 tests/test-web-ui.py -v
 python3 tests/test-web-serial.py -v
 python3 tests/test-fota-parser.py
-python3 tests/test-retire.py loader/modules/air6_b01_retire.c /tmp/air6-retire-test
+python3 tests/test-retire.py loader/modules/air6_power_retire.c /tmp/air6-retire-test
 ```
 
 ### Checksum verification (release package)

@@ -11,7 +11,7 @@ This package contains original project code and reviewed third-party open-source
 - **License**: `GPL-2.0-only` (see [`LICENSE`](LICENSE)), except `loader/prepare-air6-board.c` and `tests/rng-fixture.c` under `BSD-2-Clause`.
 - **Scope**:
   - Host Web GUI and CLI (`installer/`, `Start Installer (macOS).command`, `Start Installer (Windows).bat`) — Python 3.9+ standard library only; HTML/CSS/JS/SVGs authored in-tree with zero external UI assets.
-  - Persistent C boot loader (`loader/src/`, `loader/modules/`, runtime scripts in `kit/etc/` and `kit/usr/libexec/`).
+  - Persistent C boot loader (`loader/src/`, `loader/modules/`, startup scripts in `loader/init/`).
   - Ephemeral RAM device agent (`installer-runtime/agent.c`, `installer-runtime/stream-hash.c`, `installer-runtime/pack-kit.py`).
   - Host and ARM64 VM test suite (`tests/`).
 - **Memory reference**: `prepare-air6-board.c` uses an in-tree memory definition reference (SHA-256 `6261813352452a982efbf42da8729e8c0d5e506de2cd4f9ae6268369729ffe8b`).

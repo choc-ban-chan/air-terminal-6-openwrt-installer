@@ -223,7 +223,7 @@ def validate_kit(kit):
         entries[match[2]] = match[1]
     required = {'air6-fit', 'air6-stock-s00', 'prepare-air6-board',
                 'kexec', 'redir.so', 'partx', 'kexec_mod.ko', 'kexec_mod_arm64.ko',
-                'air6_watchdog.ko', 'air6_mdma_footprint.ko', 'air6_b01_retire.ko'}
+                'air6_watchdog.ko', 'air6_mdma_footprint.ko', 'air6_power_retire.ko'}
     if not required.issubset(entries):
         raise ValueError('release kit is incomplete')
     expected = {base + n for n in entries} | {base + 'SHA256SUMS', 'usr/libexec/air6-autoboot',

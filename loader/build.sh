@@ -36,7 +36,7 @@ for file in io storage reserve stock-s00 wifi; do
         -c "$here/src/$file.c" -o "$work/$file.o"
 done
 "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$work" -I"$here/src" -I"$here/fit" \
-    -c "$here/prepare-air6-board.c" -o "$work/prepare-air6-board.o"
+    -c "$here/src/prepare-air6-board.c" -o "$work/prepare-air6-board.o"
 for file in fit main; do
     "$cc" $flags -isystem "$here/libfdt" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -ffile-prefix-map="$here"=loader -c "$here/fit/$file.c" -o "$work/fit-$file.o"
@@ -92,8 +92,8 @@ for file in "$work/kexec-mod/kernel/kexec_mod.ko" \
         -o "$runtime/$(basename "$file")" "$file"
 done
 python3 "$here/check-modules.py" "$here/stock-abi.symvers" "$runtime" "$work/kexec-mod/kernel/Module.symvers"
-install -m 0755 "$here/../runtime/init.d/air6-openwrt" "$work/kit/etc/init.d/air6-openwrt"
-install -m 0755 "$here/../runtime/air6-autoboot" "$work/kit/usr/libexec/air6-autoboot"
+install -m 0755 "$here/init/init.d/air6-openwrt" "$work/kit/etc/init.d/air6-openwrt"
+install -m 0755 "$here/init/air6-autoboot" "$work/kit/usr/libexec/air6-autoboot"
 ln -s ../init.d/air6-openwrt "$work/kit/etc/rc.d/S00-air6-openwrt"
 chmod 0755 "$work/kit/usr" "$work/kit/usr/libexec" "$runtime"
 (

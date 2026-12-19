@@ -86,7 +86,7 @@ def synthetic_disk(work):
 
 
 def retirement_report(kit):
-    module = (kit / 'usr/libexec/air6-boot/air6_b01_retire.ko').read_bytes()
+    module = (kit / 'usr/libexec/air6-boot/air6_power_retire.ko').read_bytes()
     fields = []
     for name in (b'smc_wdt_disable', b'smc_rstn_set'):
         formats = re.findall(name + rb'=%ld[ \n]\x00', module)
@@ -146,15 +146,15 @@ def fixtures(work, loop, kit):
     (fixture / 'sys/block/mmcblk0').symlink_to('../class/block/mmcblk0')
     (fixture / 'proc/mounts').symlink_to('self/mounts')
     (fixture / 'sys/module').mkdir(parents=True)
-    for module in ('air6_mdma_footprint', 'kexec_mod_arm64', 'kexec_mod', 'air6_watchdog', 'air6_b01_retire'):
+    for module in ('air6_mdma_footprint', 'kexec_mod_arm64', 'kexec_mod', 'air6_watchdog', 'air6_power_retire'):
         (fixture / f'parameters/{module}/parameters').mkdir(parents=True)
     put(fixture, '/parameters/air6_mdma_footprint/parameters/physical',
         'A6MF2 descriptors=8400 phys_pages=1 runs=1 handoff_ready=0\nA6MR2 90000000 90001000\n')
     put(fixture, '/parameters/air6_watchdog/parameters/snapshot',
         'A6WD1 mode=00000005 length=0000f800 seconds=31 major=10 minor=0 control_attempted=0 handoff_ready=0\n')
     put(fixture, '/parameters/air6_watchdog/parameters/reset_fd', '')
-    put(fixture, '/parameters/air6_b01_retire/parameters/retire', '')
-    put(fixture, '/parameters/air6_b01_retire/parameters/report',
+    put(fixture, '/parameters/air6_power_retire/parameters/retire', '')
+    put(fixture, '/parameters/air6_power_retire/parameters/report',
         retirement_report(kit))
     for driver in ('xhci-mtk', 'mtu3'):
         parent = fixture / f'sys/bus/platform/drivers/{driver}'

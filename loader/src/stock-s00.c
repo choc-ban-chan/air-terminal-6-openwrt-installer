@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #define WDP "/sys/module/air6_watchdog/parameters/"
-#define RETIRE "/sys/module/air6_b01_retire/parameters/"
+#define RETIRE "/sys/module/air6_power_retire/parameters/"
 #define RUN(...) command((const char *const[]){__VA_ARGS__, NULL})
 
 static struct air6_storage disks;
@@ -470,10 +470,10 @@ static int transfer(int active)
 	char report[8192];
 	if (fd < 0) return -1;
 	int result = ethernet(0) || unbind_usb() || air6_prepare_wifi() ||
-		load_module("air6_b01_retire") ||
+		load_module("air6_power_retire") ||
 		write_file(RETIRE "retire", "1\n", 2, 0) || text(RETIRE "report", report, sizeof(report)) ||
 		!strstr(report, "smc_wdt_disable=0\nsmc_rstn_set=0\n") ||
-		!strstr(report, "\nRESULT=RETIRED_OK ") || unload_module("air6_b01_retire") ||
+		!strstr(report, "\nRESULT=RETIRED_OK ") || unload_module("air6_power_retire") ||
 		ioctl(fd, WDIOC_KEEPALIVE, &ignored) || kexec("-e");
 	close(fd);
 	(void)result;

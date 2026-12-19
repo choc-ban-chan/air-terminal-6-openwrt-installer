@@ -9,7 +9,7 @@ import unittest
 
 class AutobootTest(unittest.TestCase):
     def run_launcher(self, backend, sync=0, reboot=1):
-        source = (Path(__file__).resolve().parents[1] / 'runtime/air6-autoboot').read_text()
+        source = (Path(__file__).resolve().parents[1] / 'loader/init/air6-autoboot').read_text()
         command = '"$tools/air6-stock-s00"'
         self.assertEqual(source.count(command), 1)
         # Replace the absolute backend and disable external command lookup.
