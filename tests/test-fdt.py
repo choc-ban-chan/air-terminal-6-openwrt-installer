@@ -22,10 +22,15 @@ def main(tool, input_board):
         value = subprocess.check_output(['fdtget', '-t', 'x', str(output), '/chosen',
                                          'openwrt,air6-mdma-reservations'], text=True).split()
         assert [int(v, 16) for v in value] == [0, 0x90000000, 0, 4096]
-        for bad in ('', 'A6MR2 90000001 90001000\n', 'A6MR2 90001000 90000000\n',
+        for bad in ('', good.replace('phys_pages=1 runs=1', 'phys_pages=0 runs=0'),
+                    good.replace('phys_pages=1', 'phys_pages=2'), good.replace('runs=1', 'runs=2'),
+                    good.splitlines(keepends=True)[1].rstrip(), 'A6MR2 90000001 90001000\n', 'A6MR2 90001000 90000000\n',
                     'A6MR2 90000000 90002000\nA6MR2 90001000 90003000\n',
                     'A6MF2 broken\nA6MR2 90000000 90001000\n',
                     'A6MR2 10000000000000000 10000000000001000\n'):
+            # Exercise malformed spans even when the census header is valid.
+            if bad.startswith('A6MR2 ') and bad.endswith('\n'):
+                bad = good.splitlines(keepends=True)[0] + bad
             ranges.write_text(bad)
             rejected = work / 'rejected.dtb'
             result = subprocess.run([tool, input_board, str(rejected), str(ranges)], capture_output=True)
