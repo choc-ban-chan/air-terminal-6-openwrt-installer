@@ -464,14 +464,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     app.uploads[reference] = path
                 try:
                     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0), 0o600)
-                    value = hashlib.sha256()
                     with os.fdopen(fd, 'wb') as target:
                         remaining = size
                         while remaining:
                             data = self.rfile.read(min(MIB, remaining))
                             if not data:
                                 raise ApiError('Upload interrupted; select the image again')
-                            target.write(data); value.update(data); remaining -= len(data)
+                            if target.write(data) != len(data):
+                                raise OSError('Short image write')
+                            remaining -= len(data)
                         target.flush(); os.fsync(target.fileno())
                     self.reply(200, app.image_info(reference))
                 except Exception:

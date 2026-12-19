@@ -149,10 +149,17 @@ class Session:
                     return
                 with owner.lock:
                     pending = owner.pending
-                    if not pending or pending['claimed'] or self.path != '/result/' + str(pending['id']):
+                    if pending and not pending['claimed'] and self.path == '/result/' + str(pending['id']):
+                        pending['claimed'] = True
+                    else:
+                        pending = None
+                if pending is None:
+                    # A failed stream can close before its final error reply.
+                    try:
                         self.reply(409)
-                        return
-                    pending['claimed'] = True
+                    except ConnectionError:
+                        self.close_connection = True
+                    return
                 try:
                     status = self.headers.get('X-Air6-Status', '')
                     if status != 'ok':
