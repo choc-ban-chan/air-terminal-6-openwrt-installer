@@ -519,6 +519,8 @@ async function testMaintenanceEightActionsAndLivePreviewFlow() {
   // Check rollback explicitly mentions p46 erasure on 4-partition layout
   vm.runInContext("openActionView('rollback')", context);
   await flush();
+  assert.equal(vm.runInContext('actState.rollbackBackup', context), '', 'Do not select the latest backup for stock rollback');
+  assert.equal(doc.getElementById('act-check').disabled, true);
   assert.ok(doc.getElementById('act-impact').textContent.includes('p46'));
 
   // Check reflash mentions boot slot is not changed and offers Switch Boot Slot link when preferred == a

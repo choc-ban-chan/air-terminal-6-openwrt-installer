@@ -101,7 +101,6 @@ function syncActionDefaults(id){
   const st=inspection(),bc=st?.boot_control,fota=fotaSnapshot();
   const runningSlot=bc?.booted_slot||st?.slot||'';
   if(config?.backup_done){
-    if(!actState.rollbackBackup)actState.rollbackBackup=config.backup_done;
     if(!actState.selBackup)actState.selBackup=config.backup_done;
     if(!actState.iwBackup)actState.iwBackup=config.backup_done;
   }
