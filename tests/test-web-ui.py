@@ -38,7 +38,7 @@ class FakeSession:
         self.failed = False
     def call(self, op, *args):
         if op == 'info':
-            return b'{"slot":"b","stock":"1.01.46","kernel":"5.4.238"}', None
+            return b'{"slot":"b","stock":"1.01.46","kernel":"5.4.238","bytes":512}', None
         assert op == 'read'
         return bytes.fromhex('0000000042434142010200000e000100000f0001').ljust(512, b'\0'), None
     def bootstrap(self, address):
@@ -47,6 +47,12 @@ class FakeSession:
         return self
     def __exit__(self, *args):
         pass
+
+
+def stock_snapshot():
+    session = FakeSession(None, None, None, None)
+    control = web_ui.device.boot.describe(session.call('read')[0], 'b')
+    return {'inspection': {'state': 'stock', 'boot_control': control}}
 
 
 class BrowserScriptTest(unittest.TestCase):
@@ -213,6 +219,8 @@ class WebTest(unittest.TestCase):
                              ('boot-slot',{'slot':'b'}),('fota',{'mode':'disable'}),('fota',{'mode':'enable'})):
             self.assertEqual(self.post('/api/jobs',{'action':action,'params':dict(common,**extra)})[0],403)
         params={'listen':'127.0.0.1','port':0,'slot':'a'}
+        self.assertEqual(self.post('/api/confirm',{'action':'boot-slot','params':params})[0],409)
+        self.app.snapshot = stock_snapshot()
         status,confirmation=self.post('/api/confirm',{'action':'boot-slot','params':params})
         self.assertEqual(status,200)
         changed=dict(params,slot='b')
@@ -222,7 +230,7 @@ class WebTest(unittest.TestCase):
             after = web_ui.device.boot_control(session.call('read')[0], slot)
             session.call = lambda *args: (after, None)
             return {'slot': slot}
-        with patch.object(web_ui,'Session',FakeSession),patch.object(web_ui.device,'device_boot_slot',side_effect=select):
+        with patch.object(web_ui,'Session',FakeSession), patch.object(web_ui.device,'disk_windows',return_value=SimpleNamespace(front=b'f',back=b'b')), patch.object(web_ui.device,'device_boot_slot',side_effect=select):
             status,job=self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})
             self.assertEqual(status,202);self.assertEqual(self.wait(job['id'])['status'],'complete')
             self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})[0],403)
@@ -272,13 +280,14 @@ class WebTest(unittest.TestCase):
             self.assertEqual(self.post('/api/confirm', {'action': 'setup', 'params': dict(params, **extra)})[0], 400)
         for action in ('backup', 'install', 'rollback'):
             self.assertEqual(self.post('/api/confirm', {'action': action, 'params': params})[0], 400)
+        self.app.snapshot = stock_snapshot()
         confirmation = self.post('/api/confirm', {'action': 'setup', 'params': dict(params, skip_backup=False, backup='synthetic')})[1]
         self.assertEqual(self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})[0], 400)
 
     def test_setup_requires_backup_before_fota(self):
         for prevent in (False, True):
             with self.subTest(prevent=prevent):
-                self.app.snapshot = {'inspection': {'state': 'stock'}}
+                self.app.snapshot = stock_snapshot()
                 self.app.backup_done = None
                 state = {'state': 'stock', 'partitions': {43: {}},
                          'p43_usage': {'used_bytes': 1024, 'estimated_minimum_bytes': 2048}}
@@ -290,6 +299,7 @@ class WebTest(unittest.TestCase):
                 calls.backup.return_value = dict(kind='pre-install-stock', device=state)
                 calls.slot.return_value = {'slot': 'b'}
                 with patch.object(web_ui, 'Session', FakeSession), \
+                     patch.object(web_ui.device, 'disk_windows', return_value=SimpleNamespace(front=b'f',back=b'b')), \
                      patch.object(web_ui.device, 'runtime_kit'), patch('backup.recheck'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
                      patch.object(web_ui.device, 'device_inspect', return_value=state), \
                      patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \

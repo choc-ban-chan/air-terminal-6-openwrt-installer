@@ -180,6 +180,8 @@ class App:
             raise ApiError('This operation does not need a confirmation')
         with self.lock:
             details = self.describe(action, params)
+            if action in ('boot-slot', 'reflash', 'image-write', 'setup') and not details.get('boot_before') and not params.get('plan_digest'):
+                raise ApiError('Inspect boot control before confirming', 409)
             if not details['enabled']:
                 raise ApiError('This recovery path is disabled pending hardware qualification')
             now = time.monotonic()

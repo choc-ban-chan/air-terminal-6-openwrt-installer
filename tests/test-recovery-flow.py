@@ -83,12 +83,16 @@ def main(args, work):
 
         image = ['--sysupgrade', args.sysupgrade, '--sha256', digest(args.sysupgrade)]
         call('install', backup, *image, '--p43-sectors', 262144, '--p45-sectors', 262144, '--p44-sectors', 65536)
+        paired = ['--target', 'openwrt', '--recovery-slot', 'a', *image]
+        live = call('image-write', *paired, '--live-plan')['plan']
+        call('image-write', *paired, '--plan-digest', live['plan_digest'])
+        print('PASS B early shell paired OpenWrt write and live plan', flush=True)
         call('boot-slot', '--slot', 'a')
         args.early_a = True
         common = ['--recovery-backup', backup]
         protected = {n: digest(f'{loop}p{n}') for n in (1, 25, 26, 38, 39, 43, 46)}
         call('reflash', *image, expected=1)
-        for action, options in [('reflash', image), ('image-write', ['--target', 'openwrt', *image])]:
+        for action, options in [('reflash', image), ('image-write', ['--target', 'openwrt', '--recovery-slot', 'a', *image])]:
             live = call(action, *options, *common, '--live-plan')['plan']
             assert live['boot_slot_after'] == 'a' and not live['misc_write']
             call(action, *options, *common, '--plan-digest', live['plan_digest'])

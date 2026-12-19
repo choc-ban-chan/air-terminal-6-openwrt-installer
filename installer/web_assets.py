@@ -1093,7 +1093,7 @@ function translate(){
   renderOsGuide();renderPorts();renderAddresses();renderHash();renderStorage();renderRecoveryState();renderStepper();
 }
 
-function confirmOp(action,params){
+function confirmOp(action,params,plan){
   return new Promise(res=>{
     const d=$('confirm');
     const keyName=action==='setup'&&params.skip_backup?'confirm_setup_skip':'confirm_'+action+(action==='fota'?'_'+params.mode:'');
@@ -1104,6 +1104,14 @@ function confirmOp(action,params){
     if(action==='setup'){lines.push(t(params.p45_sectors==null?'three':'four'));lines.push(t('fit_capacity')+': '+exactCapacity(params.p44_sectors*512))}
     if(action==='setup'&&params.prevent_updates)lines.push(t('prevent'));
     if(params.slot)lines.push('Slot '+params.slot.toUpperCase());
+    if(plan.boot_before){
+      const before=plan.boot_before,after=plan.boot_after;
+      lines.push('Slot '+before.preferred_slot.toUpperCase()+' → '+after.preferred_slot.toUpperCase());
+      lines.push('Retry A/B '+before.a.retry+'/'+before.b.retry+' → '+after.a.retry+'/'+after.b.retry);
+      lines.push('Warm '+after.warm.path+' / Cold '+after.cold.path);
+    }
+    if(plan.misc_write)lines.push('misc +2048 / 512 B ('+plan.misc_write.reason+')');
+    lines.push(...plan.warnings);
     if(params.backup)lines.push(params.backup);
     if(params.sha256)lines.push('SHA-256: '+params.sha256.slice(0,16)+'...');
     $('confirm-summary').textContent=lines.join('\n');
@@ -1143,8 +1151,9 @@ async function runAction(action,extra={}){
     const params=buildParams(action,extra);
     let confirmation;
     if(action!=='inspect'){
-      if(!await confirmOp(action,params))return;
-      confirmation=(await api('confirm',{action,params})).confirmation;
+      const review=await api('confirm',{action,params});
+      if(!await confirmOp(action,params,review.plan))return;
+      confirmation=review.confirmation;
     }
     busy=true;cursor=0;
     $('reconnecting').hidden=true;

@@ -502,8 +502,8 @@ def squashfs_clear_extent(root, capacity):
     return offset, min(MIB, capacity - offset)
 
 
-def device_reflash(session, operation):
-    work, expected = operation.work, operation.params['sha256']
+def reflash_preflight(session, operation):
+    work = operation.work
     info, windows = device_layout(session)
     parts = installed_layout(windows)
     before = session.call('read', 1, 2048, 512)[0]
@@ -519,6 +519,12 @@ def device_reflash(session, operation):
     stage(session, kit, 'kit.tar')
     if call_json(session, 'overlay-verify').get('installed') is not True:
         raise ValueError('Reflash requires the matching loader already installed in Slot B')
+    return info, windows, before, control, offset, count
+
+
+def device_reflash(session, operation):
+    work, expected = operation.work, operation.params['sha256']
+    info, windows, before, control, offset, count = reflash_preflight(session, operation)
     stage(session, work / 'kernel', 'kernel.fit')
     session.call('authorize')
     session.call('invalidate-kernel')

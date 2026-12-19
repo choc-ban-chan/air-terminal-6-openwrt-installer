@@ -66,6 +66,8 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         erases = ['OpenWrt settings']
     if action == 'format-data' or stock_inputs(action, params):
         erases = changes.copy()
+    if stock_inputs(action, params) and 39 in maintenance.selection(action, params):
+        warnings.append('REPLACES_B_OVERLAY_AND_LOADER')
     if params.get('target') in ('p25', 'p26', 'p38', 'p39'):
         warnings.append('MIXED_SLOT_VERSION_RISK')
     verification = dict(sha256='not_applicable', format='not_applicable', signature='not_checked')
@@ -99,7 +101,7 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
     if not enabled:
         warnings.append('DISABLED_PENDING_QUALIFICATION')
     result = dict(action=action, enabled=enabled, partition_status=statuses or {}, target=target, targets=changes, changes=changes,
-                  confirmation_required=bool(changes), keeps=preserves, preserves=preserves,
+                  confirmation_required=bool(changes) or bool(slot), keeps=preserves, preserves=preserves,
                   power_warning=bool(changes), erases=erases, warnings=warnings,
                   verification=verification, reboot_required='required' if changes else 'none',
                   selected_slot=slot, **impact)
@@ -178,19 +180,28 @@ def normalized(action, params):
                 if not isinstance(images, dict) or set(images) != {f'p{n}' for n in parts}:
                     raise ValueError('Supply exactly the selected images')
                 for item in images.values():
-                    if not isinstance(item, dict) or set(item) != {'image', 'sha256'} or not isinstance(item['image'], str) or not item['image'] or not re.fullmatch('[0-9a-f]{64}', str(item['sha256'])):
+                    if not isinstance(item, dict) or set(item) != {'image', 'sha256'} or \
+                            not isinstance(item['image'], str) or not 0 < len(item['image']) <= 4096 or \
+                            '\0' in item['image'] or not isinstance(item['sha256'], str) or \
+                            not re.fullmatch('[0-9a-f]{64}', item['sha256']):
                         raise ValueError('Supply each image and its trusted SHA-256')
         else:
+            allowed.remove('backup')
             allowed.update(('image', 'sha256'))
-    if action in ('loader-update', 'reflash', 'image-write'):
+            if params.get('recovery_slot') != 'a':
+                raise ValueError('Confirm that stock Slot A is a working independent recovery path')
+    if action in ('loader-update', 'reflash') or (action == 'image-write' and not stock_inputs(action, params)):
         allowed.add('recovery_backup')
     allowed.update(('preview', 'plan_digest'))
     if params.get('preview') and (action in ('inspect', 'backup') or params.get('dry_run') or
                                   (action == 'fota' and params.get('mode') == 'status')):
         raise ValueError('Use the read-only action directly')
+    if 'plan_digest' in params and (params.get('preview') or action in ('inspect', 'backup') or
+                                    params.get('dry_run') or (action == 'fota' and params.get('mode') == 'status')):
+        raise ValueError('Only a write can consume a live plan digest')
     if type(params.get('preview', False)) is not bool:
         raise ValueError('Invalid plan request')
-    if 'plan_digest' in params and not re.fullmatch('[0-9a-f]{64}', str(params['plan_digest'])):
+    if 'plan_digest' in params and (not isinstance(params['plan_digest'], str) or not re.fullmatch('[0-9a-f]{64}', params['plan_digest'])):
         raise ValueError('Invalid plan digest')
     if set(params) - allowed:
         raise ValueError('Unknown operation option')
@@ -337,6 +348,8 @@ class Operation:
             raise ValueError('Boot state changed since inspection. Inspect again before confirming.')
         boot.impact(self.control)
         evidence = [info, hashlib.sha256(sector).hexdigest()]
+        windows = device.disk_windows(session, info['bytes'])
+        evidence.append(hashlib.sha256(windows.front + windows.back).hexdigest())
         if action in ('install', 'setup'):
             device.check_loader_target(info, sector)
             if not self.control['warm']['s00_bcab_ok']:
@@ -348,6 +361,8 @@ class Operation:
             evidence.append(self.reviewed)
         elif action in ('reflash', 'image-write', 'loader-update'):
             self.check_loader(session, info, sector)
+            if p.get('preview') and action != 'loader-update':
+                device.reflash_preflight(session, self)
             if self.recovery:
                 evidence.append(self.recovery[0]['files'])
         statuses = {f'p{n}': 'unchanged' if self.reviewed[n] == expected else 'replace'
@@ -366,6 +381,9 @@ class Operation:
             raise PermissionError('Confirm the operation before writing')
         if session.call('read', 1, 2048, 512)[0] != sector:
             raise ValueError('BCAB changed since planning')
+        current = device.disk_windows(session, info['bytes'])
+        if windows.front != current.front or windows.back != current.back:
+            raise ValueError('GPT changed since planning')
         result = self.dispatch(session, finished)
         expected = boot.boot_control(sector, details['selected_slot'])
         if session.call('read', 1, 2048, 512)[0] != expected:

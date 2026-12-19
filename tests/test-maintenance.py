@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""Policy checks with synthetic sectors, files and HTTP-free session stubs."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
+import boot
+import maintenance
+import operations
+
+
+class Policy(unittest.TestCase):
+    sector = bytes.fromhex('0000000042434142010200000e000100000f0201').ljust(512, b'\0')
+
+    def test_disabled_targets_and_allowlist(self):
+        for n in range(1, 47):
+            key = f'p{n}'
+            for action in ('selective-restore', 'image-write'):
+                if n in (25, 26, 38, 39) or (n == 43 and action == 'selective-restore'):
+                    self.assertEqual(maintenance.selection(action, dict(target=key)), (n,))
+                else:
+                    with self.assertRaises(ValueError):
+                        maintenance.selection(action, dict(target=key))
+                self.assertNotIn(key, maintenance.QUALIFIED)
+        for key in ('boot0', 'boot1', 'gpt', 'slot-a', 'slot-b', 'early-a', 'p39-loader'):
+            with self.assertRaises(ValueError):
+                maintenance.require_release(key)
+
+    def test_active_recovery(self):
+        for slot in 'ab':
+            state = boot.describe(boot.boot_control(self.sector, slot), slot)
+            maintenance.guard(state, slot, [43])
+            with self.assertRaises(ValueError):
+                maintenance.guard(state, slot, maintenance.GROUPS[slot])
+            for change in (dict(supported=False), dict(preferred_slot='?'), {slot: {'retry': 3}}):
+                with self.assertRaises(ValueError):
+                    maintenance.guard(dict(state, **change), slot, [43])
+
+    def test_wrong_device_and_extent(self):
+        front = bytes(1024)
+        parts = dict.fromkeys(range(1, 44), {'size': 1})
+        original = SimpleNamespace(front=front, parts=parts)
+        saved = dict(device={}), original
+        for current in (SimpleNamespace(front=b'x'*1024, parts=parts),
+                        SimpleNamespace(front=front, parts={**parts, 43: {'size': 2}})):
+            with self.assertRaises(ValueError):
+                maintenance.identity(None, saved, current, 'b', (43,))
+
+    def test_input_pairs_and_format(self):
+        item = dict(image='synthetic', sha256='a'*64)
+        params = dict(listen='127.0.0.1', target='slot-b', recovery_slot='a', backup='synthetic')
+        for images in ({'p38': item}, {'p38': item, 'p26': item}, {'p38': item, 'p39': dict(item, sha256='bad')}):
+            with self.assertRaises(ValueError):
+                operations.normalized('image-write', dict(params, images=images))
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'bad'
+            path.write_bytes(bytes(4096))
+            for n in (25, 26, 38, 39, 43):
+                with self.assertRaises(ValueError):
+                    maintenance.check_format(n, path, dict(raw_bytes=4096, squashfs_prefix_bytes=65536))
+
+    def test_plan_and_late_change(self):
+        state = boot.describe(self.sector, 'b')
+        rearm = operations.plan('boot-slot', dict(slot='b'), state)
+        self.assertFalse(rearm['changes_boot_slot'])
+        self.assertEqual(rearm['retry_reset'], ['b'])
+        self.assertEqual(rearm['misc_write']['bytes'], 512)
+        self.assertEqual(rearm['boot_before']['warm']['path'], 'stock_b')
+        noop = operations.plan('boot-slot', dict(slot='b'), rearm['boot_after'])
+        self.assertIsNone(noop['misc_write'])
+        self.assertFalse(noop['changes'])
+        self.assertNotEqual(rearm['plan_digest'], noop['plan_digest'])
+        session = Mock()
+        session.call.return_value = self.sector, None
+        with tempfile.TemporaryDirectory() as tmp, patch('device.call_json', return_value=dict(slot='b', bytes=512)), \
+                patch('device.disk_windows', return_value=SimpleNamespace(front=b'f', back=b'b')), \
+                patch('device.device_boot_slot') as change:
+            op = operations.Operation('boot-slot', dict(listen='127.0.0.1', slot='b', preview=True),
+                                      Path(__file__).resolve().parents[1]/'installer-runtime/bin', Path(tmp))
+            plan = op.execute(session)['plan']
+            op.params.update(preview=False, plan_digest=plan['plan_digest'])
+            session.call.return_value = boot.boot_control(self.sector, 'a'), None
+            with self.assertRaisesRegex(ValueError, 'live plan'):
+                op.execute(session, confirmed=True)
+            change.assert_not_called()
+
+    def test_failure_boundary(self):
+        result = operations.failure(TimeoutError('timeout'), write_started=True)
+        self.assertFalse(result['retryable'])
+        self.assertEqual(result['category'], 'write_or_readback_failed')
+        self.assertIn('Inspect', result['recovery_hint'])
+        self.assertTrue(operations.failure(TimeoutError('timeout'))['retryable'])
+
+
+if __name__ == '__main__':
+    unittest.main()

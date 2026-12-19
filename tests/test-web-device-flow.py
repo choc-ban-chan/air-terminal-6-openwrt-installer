@@ -173,6 +173,7 @@ def main(args):
                     assert flow.installer.digest(f'{loop}p46')==before
                     print('PASS Web reflash preserved BCAB after verified payloads',flush=True)
                     client.operation('format-data',common,env)
+                    client.operation('inspect',common,env)
                     client.operation('boot-slot',dict(common,slot='a'),env)
                     state=client.operation('inspect',common,env)
                     assert state['inspection']['state']=='installed' and 46 in {int(n) for n in state['inspection']['partitions']}
