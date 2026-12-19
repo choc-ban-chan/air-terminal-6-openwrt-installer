@@ -44,7 +44,8 @@ def main(args):
                                                 str(session.port), session.token], cwd=staging, env=env,
                                                stdout=log, stderr=log)
                     try:
-                        _, actual = session.call('read', 43, 0, size, target=work / 'p43.bin', limit=size)
+                        with (work / 'p43.bin').open('xb') as target:
+                            _, actual = session.call('read', 43, 0, size, target=target, limit=size)
                         expected = digest(disk, 133120 * 512, size)
                         assert actual == expected == digest(work / 'p43.bin')
                         # Restore all 3 GiB and require the agent's independent readback digest.

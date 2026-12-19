@@ -132,7 +132,10 @@ def device_backup(session, directory, runtime=None):
             ('gpt-back.bin', 0, total - 33 * SECTOR, 33 * SECTOR),
             ('p39.bin', 39, 0, state['partitions'][39]['size'] * SECTOR),
             ('p43.bin', 43, 0, state['partitions'][43]['size'] * SECTOR)):
-        _, checksum = session.call('read', part, offset, length, target=directory / name, limit=length)
+        with (directory / name).open('xb') as output:
+            _, checksum = session.call('read', part, offset, length, target=output, limit=length)
+            output.flush()
+            os.fsync(output.fileno())
         if digest(directory / name) != checksum:
             raise ValueError('PC backup readback digest differs')
         files[name] = {'bytes': length, 'sha256': checksum}
@@ -267,8 +270,8 @@ def kit_archive(files, path):
     return path
 
 
-def stage(session, path, name):
-    session.call('stage', name, path.stat().st_size, digest(path), session.resource(path))
+def stage(session, path, name, expected=None):
+    session.call('stage', name, path.stat().st_size, expected or digest(path), session.resource(path))
 
 
 def runtime_manifest(runtime):
@@ -287,10 +290,8 @@ def stage_tools(session, runtime):
     manifest = runtime_manifest(runtime)
     staged = getattr(session, '_air6_staged_tools', set())
     for name in ('e2fsck', 'resize2fs', 'mke2fs'):
-        if digest(runtime / name) != manifest[name]:
-            raise ValueError('RAM tool digest differs')
         if name not in staged:
-            stage(session, runtime / name, name)
+            stage(session, runtime / name, name, manifest[name])
             staged.add(name)
     session._air6_staged_tools = staged
 
@@ -447,7 +448,8 @@ def device_rollback(session, directory, runtime, saved):
     with tempfile.TemporaryDirectory(prefix='air6-overlay-restore-') as tmp:
         work = Path(tmp)
         current_prefix = work / 'prefix'
-        session.call('read', 39, 0, prefix, target=current_prefix, limit=prefix)
+        with current_prefix.open('xb') as output:
+            session.call('read', 39, 0, prefix, target=output, limit=prefix)
         with open(Path(directory) / 'p39.bin', 'rb') as original_file, open(current_prefix, 'rb') as current_file:
             remaining = prefix
             while remaining:

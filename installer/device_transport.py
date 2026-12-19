@@ -4,13 +4,65 @@ import hashlib
 import hmac
 import http.server
 import ipaddress
-import os
 import queue
+import re
 import secrets
 import threading
 from pathlib import Path
 
 from images import MIB, digest, regular
+
+
+class PayloadHash:
+    """Capture the immutable prefix without hashing those bytes twice."""
+    def __init__(self, prefix=None):
+        self.value = hashlib.sha256()
+        self.remaining = prefix
+        self.prefix_sha256 = None
+
+    def update(self, block):
+        if self.remaining:
+            if len(block) >= self.remaining:
+                self.value.update(memoryview(block)[:self.remaining])
+                self.prefix_sha256 = self.value.copy().hexdigest()
+                block = memoryview(block)[self.remaining:]
+                self.remaining = 0
+            else:
+                self.remaining -= len(block)
+        self.value.update(block)
+
+    def hexdigest(self):
+        if self.remaining:
+            raise ValueError('short SquashFS prefix')
+        return self.value.hexdigest()
+
+
+def receive(stream, headers, pending, event):
+    lengths = headers.get_all('Content-Length', [])
+    if len(lengths) != 1 or not re.fullmatch('[0-9]{1,12}', lengths[0]) or 'Transfer-Encoding' in headers:
+        raise ValueError('invalid result framing')
+    length = int(lengths[0]) - 64
+    if length < 0 or length > pending['limit'] or length != pending.get('exact', length):
+        raise ValueError('unexpected result length')
+    value = pending['hash']
+    target = pending['target']
+    memory = bytearray()
+    done = 0
+    while done < length:
+        block = stream.read(min(MIB, length - done))
+        if not block:
+            raise ValueError('truncated response')
+        value.update(block)
+        if target is None:
+            memory.extend(block)
+        elif target.write(block) != len(block):
+            raise OSError('short backup write')
+        done += len(block)
+        event({'stage': pending['op'], 'bytes': done, 'total': length})
+    actual = value.hexdigest()
+    if not hmac.compare_digest(actual.encode('ascii'), stream.read(64)):
+        raise ValueError('device/PC stream digest differs')
+    return bytes(memory), actual
 
 
 class Session:
@@ -102,50 +154,12 @@ class Session:
                         return
                     pending['claimed'] = True
                 try:
-                    length = int(self.headers.get('Content-Length', '-1'))
                     status = self.headers.get('X-Air6-Status', '')
                     if status != 'ok':
                         raise ValueError('device agent refused: ' + status[:128])
-                    if length < 0 or length > pending['limit'] or \
-                            (pending['target'] is not None and length != pending['limit']):
-                        raise ValueError('unexpected result length')
-                    value, done = hashlib.sha256(), 0
-                    memory = bytearray()
-                    target = None
-                    try:
-                        if pending['target'] is not None:
-                            fd = os.open(pending['target'], os.O_WRONLY | os.O_CREAT | os.O_EXCL |
-                                         getattr(os, 'O_BINARY', 0), 0o600)
-                            target = os.fdopen(fd, 'wb')
-                        while done < length:
-                            block = self.rfile.read(min(MIB, length - done))
-                            if not block:
-                                raise ValueError('truncated response')
-                            value.update(block)
-                            if target:
-                                # New backup files can represent zero runs as holes. The
-                                # byte stream and hashes remain identical on every OS.
-                                if block.count(0) == len(block):
-                                    target.seek(len(block), os.SEEK_CUR)
-                                else:
-                                    target.write(block)
-                            else:
-                                memory.extend(block)
-                            done += len(block)
-                            owner.event({'stage': pending['op'], 'bytes': done, 'total': length})
-                        if target:
-                            target.truncate(length)
-                            target.flush()
-                            os.fsync(target.fileno())
-                    finally:
-                        if target:
-                            target.close()
-                    expected = self.headers.get('X-Air6-SHA256', '')
-                    if not hmac.compare_digest(value.hexdigest(), expected):
-                        raise ValueError('device/PC stream digest differs')
-                    pending['value'] = (bytes(memory), value.hexdigest())
+                    pending['value'] = receive(self.rfile, self.headers, pending, owner.event)
                     self.reply(200)
-                except (OSError, ValueError) as error:
+                except Exception as error:
                     pending['error'] = error
                     try:
                         self.reply(400)
@@ -210,13 +224,17 @@ class Session:
         self.resources[name] = path
         return name
 
-    def call(self, op, *args, target=None, limit=1024 * 1024, timeout=600):
+    def call(self, op, *args, target=None, limit=1024 * 1024, timeout=600, payload_hash=None):
         fields = [op] + [str(a) for a in args]
         if any(not value or any(c.isspace() for c in value) for value in fields):
             raise ValueError('invalid protocol field')
         self.counter += 1
         pending = dict(id=self.counter, op=op, target=target, limit=limit,
-                       done=threading.Event(), claimed=False)
+                       done=threading.Event(), claimed=False, hash=payload_hash or hashlib.sha256())
+        if op == 'read':
+            pending['exact'] = int(args[2])
+        elif target is not None:
+            pending['exact'] = limit
         with self.lock:
             if self.failed:
                 raise ValueError('session is no longer active')

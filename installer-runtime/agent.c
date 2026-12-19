@@ -153,31 +153,53 @@ static int get(const char *path, uint64_t *length)
 	transfer(fd, request, (size_t)n, true);
 	*length = response_header(fd); return fd;
 }
+/* Count completed writes and discards, including writes via the whole disk.
+ * A quiet counter is not proof that user_data is unchanged before resizing. */
+static uint64_t writes(const char *path)
+{
+	char stats[512];
+	uint64_t count, discarded = 0;
+	text_file(path, stats, sizeof(stats));
+	if (sscanf(stats, "%*u %*u %*u %*u %" SCNu64 " %*u %*u %*u %*u %*u %*u %" SCNu64,
+		   &count, &discarded) < 1) fail("block accounting unavailable");
+	return count + discarded;
+}
+
 static void result(const char *id, const char *status, int source, uint64_t offset,
 		   uint64_t size, const char *memory)
 {
-	char digest[65]; struct hash hash = hash_initial();
-	if (source >= 0) extent_hash(source, offset, size, digest);
-	else { hash_update(&hash, memory, (size_t)size); hex_digest(&hash, digest); }
-	int fd = connect_peer(); char header[1024];
+	char digest[65], header[1024], stats[128] = "";
+	struct hash hash = hash_initial();
+	struct stat st;
+	uint64_t before = 0;
+	if (source >= 0) {
+		if (fstat(source, &st) || lseek(source, (off_t)offset, SEEK_SET) < 0) fail("source unavailable");
+		if (S_ISBLK(st.st_mode)) {
+			snprintf(stats, sizeof(stats), "/sys/dev/block/%u:%u/stat", major(st.st_rdev), minor(st.st_rdev));
+			before = writes(stats) + writes("/sys/class/block/mmcblk0/stat");
+		}
+	}
+	int fd = connect_peer();
 	int n = snprintf(header, sizeof(header),
 		"POST /result/%s HTTP/1.0\r\nHost: air6-installer\r\nAuthorization: Bearer %s\r\n"
-		"Content-Length: %" PRIu64 "\r\nX-Air6-Status: %s\r\nX-Air6-SHA256: %s\r\n\r\n",
-		id, token, size, status, digest);
+		"Content-Length: %" PRIu64 "\r\nX-Air6-Status: %s\r\n\r\n",
+		id, token, size + 64, status);
 	if (n < 0 || (size_t)n >= sizeof(header)) fail("result header too long");
 	transfer(fd, header, (size_t)n, true);
-	if (source < 0) transfer(fd, (void *)memory, (size_t)size, true);
-	else {
-		if (lseek(source, (off_t)offset, SEEK_SET) < 0) fail("seek failed");
-		struct hash streamed = hash_initial(); uint64_t left = size;
-		while (left) {
-			size_t count = left < CHUNK ? (size_t)left : CHUNK;
-			transfer(source, buffer, count, false); hash_update(&streamed, buffer, count);
-			transfer(fd, buffer, count, true); left -= count;
-		}
-		char actual[65]; hex_digest(&streamed, actual);
-		if (strcmp(actual, digest)) fail("source changed while sending");
+	while (size) {
+		size_t count = size < CHUNK ? (size_t)size : CHUNK;
+		void *data = buffer;
+		if (source >= 0) transfer(source, buffer, count, false);
+		else { data = (void *)memory; memory += count; }
+		hash_update(&hash, data, count);
+		transfer(fd, data, count, true);
+		size -= count;
 	}
+	if (*stats && before != writes(stats) + writes("/sys/class/block/mmcblk0/stat"))
+		fail("source changed while sending");
+	/* The last 64 body bytes are ASCII hex, outside the hashed payload. */
+	hex_digest(&hash, digest);
+	transfer(fd, digest, 64, true);
 	if (response_header(fd)) fail("unexpected result body");
 	close(fd);
 }
@@ -642,8 +664,11 @@ static void overlay(enum overlay_op op, char answer[1024])
 		if (umount(view)) fail("installed loader readback unmount failed");
 		view_mounted = false;
 	}
-	extent_hash(disk, 0, prefix, after); close(disk); close(loop); overlay_fd = -1;
-	if (strcmp(before, after)) fail("SquashFS prefix changed");
+	if (install) {
+		extent_hash(disk, 0, prefix, after);
+		if (strcmp(before, after)) fail("SquashFS prefix changed");
+	}
+	close(disk); close(loop); overlay_fd = -1;
 	snprintf(answer, 1024, "{\"installed\":%s,\"prefix_bytes\":%" PRIu64 ",\"prefix_sha256\":\"%s\"}",
 		 exists || install ? "true" : "false", prefix, before);
 }
@@ -816,8 +841,8 @@ static void format_data(char answer[1024])
 	fd = device(46, O_RDONLY, &size); unsigned char super[1024];
 	if (pread(fd, super, sizeof(super), 1024) != sizeof(super) || super[56] != 0x53 || super[57] != 0xef ||
 	    memcmp(super + 120, "openwrt_data\0\0\0\0\0", 16)) fail("p46 ext4 label readback differs");
-	char digest[65]; extent_hash(fd, 0, size, digest); close(fd);
-	snprintf(answer, 1024, "{\"partition\":46,\"filesystem\":\"ext4\",\"label\":\"openwrt_data\",\"e2fsck\":\"clean\",\"sha256\":\"%s\"}", digest);
+	close(fd);
+	snprintf(answer, 1024, "{\"partition\":46,\"filesystem\":\"ext4\",\"label\":\"openwrt_data\",\"e2fsck\":\"clean\"}");
 }
 static unsigned int fota_part(const char *slot)
 {

@@ -302,7 +302,7 @@ class DeviceTest(unittest.TestCase):
                         value = metadata['device']['overlay']['prefix_sha256'] if args[2] == len(prefix) else protected['39']
                         return value.encode(), None
                     if op == 'read':
-                        kwargs['target'].write_bytes(prefix)
+                        kwargs['target'].write(prefix)
                         return b'', None
                     if op == 'restore39':
                         return args[3].encode(), None
@@ -574,7 +574,8 @@ class DeviceTest(unittest.TestCase):
                 values, errors = [], []
                 def call():
                     try:
-                        values.append(session.call('read', 0, 0, 2097153, target=work / 'backup', limit=2097153))
+                        with (work / 'backup').open('xb') as target:
+                            values.append(session.call('read', 0, 0, 2097153, target=target, limit=2097153))
                     except Exception as error:
                         errors.append(error)
                 thread = threading.Thread(target=call)
@@ -584,9 +585,11 @@ class DeviceTest(unittest.TestCase):
                 self.assertEqual(status, 200)
                 self.assertEqual(body, b'1 read 0 0 2097153\n')
                 data = b'z' * 2097153
-                headers = dict(auth, **{'X-Air6-Status': 'ok', 'X-Air6-SHA256': hashlib.sha256(data).hexdigest()})
+                headers = dict(auth, **{'X-Air6-Status': 'ok'})
+                def framed(data):
+                    return data + hashlib.sha256(data).hexdigest().encode()
                 self.assertEqual(request('POST', '/result/2', b'', auth)[0], 409)
-                self.assertEqual(request('POST', '/result/1', data, headers)[0], 200)
+                self.assertEqual(request('POST', '/result/1', framed(data), headers)[0], 200)
                 thread.join(5)
                 self.assertFalse(thread.is_alive())
                 self.assertFalse(errors)
@@ -597,8 +600,7 @@ class DeviceTest(unittest.TestCase):
                 closer = threading.Thread(target=session.close)
                 closer.start()
                 self.assertEqual(request('GET', '/next', headers=auth)[1], b'2 quit\n')
-                headers['X-Air6-SHA256'] = hashlib.sha256(b'ok').hexdigest()
-                self.assertEqual(request('POST', '/result/2', b'ok', headers)[0], 200)
+                self.assertEqual(request('POST', '/result/2', framed(b'ok'), headers)[0], 200)
                 closer.join(5)
                 self.assertFalse(closer.is_alive())
 
