@@ -44,6 +44,21 @@ def main(tool, board, fixture):
             assert result.returncode == 1 and not output.exists()
             assert b'incompatible' in result.stderr
         print('PASS prefilled seeds refused')
+        for node in ('/memory', '/memory@80000000', '/reserved-memory'):
+            stale = work / 'memory.dtb'
+            shutil.copyfile(board, stale)
+            subprocess.run(['fdtput', '-c', stale, node], check=True)
+            result = subprocess.run([tool, stale, output], capture_output=True)
+            assert result.returncode == 1 and not output.exists()
+            assert b'incompatible' in result.stderr
+        result = subprocess.run([tool, work / 'missing', output], capture_output=True)
+        assert result.returncode == 1 and b'could not read' in result.stderr
+        output.write_bytes(b'keep')
+        result = subprocess.run([tool, board, output], capture_output=True,
+                                env=dict(os.environ, LD_PRELOAD=fixture, AIR6_RNG_FIXTURE='ready'))
+        assert result.returncode == 1 and b'could not write' in result.stderr
+        assert output.read_bytes() == b'keep'
+        print('PASS conflicting memory nodes, missing input and exclusive output')
         previous = {}
         for run in ('first', 'second'):
             output = work / f'{run}.dtb'

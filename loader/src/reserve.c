@@ -27,14 +27,19 @@ int reserve_fdt(void *board, size_t capacity, const char *census)
 	line += used + 1;
 	while (*line) {
 		uint64_t start, end;
-		if (count == MAX_RUNS || strncmp(line, "A6MR2 ", 6)) return -1;
+		if (count == MAX_RUNS || strncmp(line, "A6MR2 ", 6))
+			return -1;
 		line += 6;
 		size_t digits = strspn(line, "0123456789abcdef");
-		if (!digits || digits > 16 || line[digits] != ' ') return -1;
-		start = strtoull(line, NULL, 16); line += digits + 1;
+		if (!digits || digits > 16 || line[digits] != ' ')
+			return -1;
+		start = strtoull(line, NULL, 16);
+		line += digits + 1;
 		digits = strspn(line, "0123456789abcdef");
-		if (!digits || digits > 16 || (line[digits] && line[digits] != '\n')) return -1;
-		end = strtoull(line, NULL, 16); line += digits;
+		if (!digits || digits > 16 || (line[digits] && line[digits] != '\n'))
+			return -1;
+		end = strtoull(line, NULL, 16);
+		line += digits;
 		if (end <= start || start < previous ||
 		    ((start | end) & (PAGE_BYTES - 1)))
 			return -1;
@@ -43,7 +48,8 @@ int reserve_fdt(void *board, size_t capacity, const char *census)
 		previous = end;
 		count++;
 		pages += (end - start) / PAGE_BYTES;
-		if (*line == '\n') line++;
+		if (*line == '\n')
+			line++;
 	}
 	if (pages != expected_pages || count != expected_runs)
 		return -1;

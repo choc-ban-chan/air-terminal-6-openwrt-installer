@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* RAM-only recovery qualification, not a complete controller handoff gate.
+/* Snapshot the stock watchdog and switch it to reset mode during handoff.
+ * Userspace owns the watchdog fd and verifies the timeout separately.
  * MODE definitions follow drivers/watchdog/mtk_wdt.c, originally
  * Copyright (C) 2014 Matthias Brugger, GPL-2.0-or-later.
  */

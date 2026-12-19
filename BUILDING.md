@@ -286,7 +286,6 @@ regenerating the manifests. The RAM build emits a complete directory.
 Use its contents as `installer-runtime/bin/` in a separate staging copy
 for the integration tests.
 
-
 ```sh
 shasum -a 256 -c SOURCE.sha256
 (cd kit/usr/libexec/air6-boot && shasum -a 256 -c SHA256SUMS)
@@ -294,6 +293,12 @@ shasum -a 256 -c SOURCE.sha256
 ```
 
 ### ARM64 Linux VM integration tests
+
+Use a disposable VM with loopback only, a clean /tmp and no physical
+disks attached. Run test-device-flow.py twice, once per layout (four and
+three). Run the web flow via sudo from a non-root account so the browser
+fixture can drop privileges. The VM must support kexec_load and loop
+partitions. The fixture unloads the staged kernel without executing it.
 
 Build the musl shared test fixtures (`tests/stock-fixture.c`, `tests/rng-fixture.c`, `tests/device-fixture.c` with `-Os -fPIC -shared -nostdlib` outside `kit/`). For the stock fixture include `-Iloader/libfdt` and link `loader/libfdt/fdt.c` and `loader/libfdt/fdt_ro.c`. The Wi-Fi cases in `test-flow.py` use synthetic PCI devices, BAR contents and GPIO files. They check the handoff decisions and leave radio timing and traffic for hardware tests.
 
