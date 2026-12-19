@@ -21,7 +21,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 ## Requirements
 
 - **SoftBank Air Terminal 6**  
-  Setup and reinstall require stock Slot B `1.01.46` with Linux `5.4.238`. Slot A supports inspection. Full recovery from Slot A is pending.
+  Initial installation requires stock Slot B `1.01.46` with Linux `5.4.238`. Stock Slot A `1.01.52` can repair B under the conditions below.
 - **Computer (macOS, Windows, or Linux)**  
   Python 3.9+ and a web browser. Uses Python's standard library only — no `pip install` and no admin/root privileges required.
 - **USB-TTL serial adapter** (e.g. CP2104)  
@@ -237,7 +237,16 @@ Stock recovery requires a version 1 pre-install backup. It erases OpenWrt and p4
 
 A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It preserves the loader, preferred slot and both retry counts. Use `device-boot-slot --slot b` separately to select B or reset retries. Retry counts start at zero. A warm restart can reach stock B at three, or risk a slot switch at four. Review cold and warm predictions before rebooting.
 
-`--plan` is offline. `--live-plan` on a write command connects without authorizing a write. Pass its `plan_digest` back with `--plan-digest` and the same inputs to reject a changed plan. The paired `device-image-write --target openwrt` path also requires this digest and `--recovery-slot a` to confirm independent recovery. Use only a trusted sysupgrade image and checksum. No signature is verified. Selective restore, external stock images and Slot A repair are disabled pending hardware tests.
+`--plan` is offline. `--live-plan` on a write command connects without authorizing a write. Pass its `plan_digest` back with `--plan-digest` and the same inputs to reject a changed plan. The paired `device-image-write --target openwrt` path also requires this digest and `--recovery-slot a` to confirm independent recovery. Use only a trusted sysupgrade image and checksum. No signature is verified.
+
+### Recovery in this development build
+
+The CLI and local Web API use the same agent. Hardware testing is pending. The current screens cover only part of the API. Always keep a trusted backup from this unit and a working stock recovery path.
+
+- For `device-selective-restore`, specify `--backup DIR`, `--target` and `--recovery-slot`. Run the healthy, preferred stock early shell. Use A for `slot-b` (p39 then p38) and B for `slot-a` (p26 then p25). You may select one of these partitions if its counterpart matches. Full p39 replacement also replaces the loader and settings. Restoring p43 requires identical geometry.
+- For `device-image-write` on stock targets, use the same options and one `--part PART FILE SHA256` per selected partition. Only full raw files matching the same unit's saved images are accepted. p43 is restore-only.
+- For `device-reflash`, paired OpenWrt image writing or `device-loader-update` from A, supply `--recovery-backup DIR` from the supported B shell. B boot and the immutable root must still match. Loader replacement requires a recognized installed version. Use a separate new directory for the exported loader.
+- These writes require the live plan digest and explicit confirmation. They leave boot control unchanged. Inspect both slots before any separate switch.
 
 Exit 6 means a write may have begun. Keep power connected, retain the backup and inspect the layout and boot state before recovery. Never retry automatically. Keep earlier development backups with their original installer. The current manifest keeps expdb geometry only.
 Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.

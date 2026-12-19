@@ -165,7 +165,8 @@ plus 64 lowercase SHA-256 hex bytes. Only the payload goes into gzip.
 The host checks exact read lengths and compares the digest before success.
 
 The agent reports the active stock slot, firmware version and kernel release.
-Setup and reflash require Slot B 1.01.46 on Linux 5.4.238. Before modifying
+Initial installation requires Slot B 1.01.46 on Linux 5.4.238. A repair from
+Slot A 1.01.52 also requires a matching backup from that Slot B shell. Before modifying
 storage, the installer predicts cold and warm BCAB outcomes for the planned action. It refuses both an unsuccessful slot and unsupported
 padding. Setup checks the disk layout and shrink limit before changing the
 auto-update setting. Read-only inspection remains available on either slot.
@@ -194,21 +195,30 @@ Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 
 The boot loader resolves `openwrt_kernel` and `openwrt_rootfs` by GPT partition name and reads the live `PARTUUID` at boot, so custom layouts and manual installation are supported.
 
-### Recovery qualification
+### One runtime for recovery and installation
 
-The normal RAM binary omits the full stock partition writer. The normal host
-allowlist is empty for selective restore, external stock images and Slot A
-payload or loader repair. There is no command-line or Web override. Never
-ship a qualification binary. `device-image-write --target openwrt` uses only
-the verified paired sysupgrade path. A single FIT or root image is rejected.
+Use the packaged RAM agent for every operation, including the offline tests.
+Check its SHA-256 against both the archive and the runtime manifest. The VM
+uses a disposable disk, private mount namespace and loopback only. Its host
+adapter changes the synthetic geometry. Its preload library maps hardware
+access and injects failures. Keep both under tests. Run
+`tests/test-recovery-flow.py` with `--runtime`, `--device-fixture`,
+`--sysupgrade` and `--previous` (earlier kit.tar) in that environment.
 
-For offline tests, use the disposable ARM64 VM procedure below. Build a
-separate copy of the agent with `-DAIR6_RECOVERY_TEST`, in its own runtime
-with a separately generated SHA256SUMS. The VM-only test adapter enables
-the corresponding host paths for `tests/test-recovery-flow.py`. It takes
-`--runtime`, `--device-fixture`, `--sysupgrade` and `--previous` (earlier
-kit.tar). Run in a private mount namespace with loopback only. Keep the
-ordinary runtime for all existing regressions.
+The CLI and the loopback API share one policy. A live preview is mandatory
+for selective restore, image writing and Slot A repair. The core compares
+the digest at execution, including boot state, GPT and input evidence.
+A preview grants no write permission. Web clients confirm a completed
+preview from the same server with the same parameters. Stock uploads get
+only a preliminary size check until the host verifies the backup.
+
+For installed OpenWrt, use one compatible sysupgrade archive for p44 and
+p45. Slot A repair checks that Slot B boot and the immutable root prefix
+still match the saved B firmware. It also requires a working loader for
+reflash or a recognized pair of loader versions for replacement. A damaged
+or unknown loader cannot be exchanged this way. A whole p39 restore also
+replaces the overlay, including any installed loader. Selecting a boot
+slot always requires a separate action after repair.
 
 `installer/maintenance.py` checks the surviving stock boot chain, calibration,
 GPT and selected full extents against one trusted same-device backup. The
