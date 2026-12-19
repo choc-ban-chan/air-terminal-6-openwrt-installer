@@ -13,6 +13,7 @@ import boot
 import maintenance
 import device
 import loader_update
+import versions
 from images import digest
 from fit import kernel_sectors
 
@@ -490,7 +491,7 @@ class Operation:
             return loader_update.run(session, self)
         if action == 'inspect':
             state = device.device_inspect(session, self.runtime, require_slot_b=False)
-            return {'inspection': state, 'fota': device.device_fota(session)}
+            return {**versions.package_versions(), 'inspection': state, 'fota': device.device_fota(session)}
         if action == 'setup':
             return self.setup(session, finished)
         if action == 'backup':

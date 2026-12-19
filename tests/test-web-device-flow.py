@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('device_flow',ROOT/'tests/test-device-flow.py')
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 flow=fixture.flow
+from versions import package_versions, LOADER_VERSION
 
 
 class Client:
@@ -147,10 +148,13 @@ def main(args):
                     assert re.search(r'^Uid:\s+'+str(uid)+r'\s',status,re.M)
                     print('PASS actual --no-browser GUI process runs without root privileges',flush=True)
                     config=client.request('config');assert config['addresses']
+                    assert all(config[k] == v for k, v in package_versions().items())
                     info=client.request('upload',raw=args.sysupgrade.read_bytes())
                     assert info['sha256']==args.sha256
                     common={'listen':'127.0.0.1','advertise':'127.0.0.1','port':0}
                     state=client.operation('inspect',common,env)
+                    assert all(state[k] == v for k, v in package_versions().items())
+                    assert state['inspection']['overlay']['loader_version_status']=='not_installed'
                     assert state['inspection']['p43_usage']['used_bytes']>0
                     assert state['inspection']['boot_control']['preferred_slot']=='b'
                     assert state['fota']['status']=='enabled'
@@ -188,12 +192,17 @@ def main(args):
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
                                                                p43_sectors=262144,p45_sectors=262144,wizard=True),env)
                     assert installed['data']['filesystem']=='ext4' and installed['data']['label']=='openwrt_data'
+                    state=client.operation('inspect',common,env)
+                    assert state['inspection']['overlay']['loader_version']==LOADER_VERSION
                     loader=client.operation('loader-update',dict(common,dry_run=True),env)
+                    assert loader['current_version']==loader['target_version']==LOADER_VERSION
+                    assert client.request('config')['snapshot']['inspection']['overlay']['loader_version']==LOADER_VERSION
                     assert loader['current_sha256']==loader['target_sha256']
                     noop=client.operation('loader-update',dict(common,backup=str(work/'loader-noop'),
                         current_sha256=loader['current_sha256'],target_sha256=loader['target_sha256']),env)
                     assert noop['status']=='no-op' and not (work/'loader-noop').exists()
-                    print('PASS Web loader preview and confirmed no-op',flush=True)
+                    assert client.request('config')['snapshot'] is None
+                    print('PASS Web version metadata, loader preview and confirmed no-op with stale inspection cleared',flush=True)
                     before=flow.installer.digest(f'{loop}p46')
                     with open(f'{loop}p1','r+b') as stream:
                         stream.seek(2066); stream.write(b'\x01'); stream.flush(); os.fsync(stream.fileno())

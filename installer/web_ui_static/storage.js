@@ -59,6 +59,14 @@ function renderStorage(){
   syncButtons();
 }
 
+function installedLoaderText(overlay){
+  if(!overlay)return t('not_inspected');
+  if(!overlay.installed)return t('loader_not_installed');
+  if(overlay.loader_version_status==='available'&&overlay.loader_version)return overlay.loader_version;
+  if(overlay.loader_version_status==='unversioned')return t('loader_unversioned');
+  return t(overlay.loader_version_status==='invalid'?'loader_invalid':'loader_unreadable');
+}
+
 function renderRecoveryState(){
   const mount=$('status-mount');
   if(!mount)return;
@@ -92,9 +100,7 @@ function renderRecoveryState(){
     el('span',null,t('fota_status')+': ',el('strong',{textContent:fotaText}))
   );
   if(st.overlay){
-    const loader=st.overlay.installed
-      ? (lang==='ja'?'痕跡あり（キット一致未確認）':'Detected (kit match unchecked)')
-      : (lang==='ja'?'未検出':'Not detected');
+    const loader=installedLoaderText(st.overlay)+(st.overlay.installed?' · '+t('loader_unchecked'):'');
     meta.append(el('span',null,(lang==='ja'?'ローダー':'Loader')+': ',el('strong',{textContent:loader})));
   }
   top.append(meta,acts);

@@ -33,13 +33,26 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 - **OpenWrt image**  
   Use an Air Terminal 6 **`sysupgrade.bin`** with its published **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers. The reference OpenWrt revision is `8bb33fda0b`. Images that depend on firmware tags are unsupported.
 
+### Checking versions
+
+The header shows the installer and its bundled loader. Both commands print these versions offline and exit.
+
+```sh
+python3 installer/air6-install.py --version
+python3 installer/air6-web-ui.py --version
+```
+
+Maintenance shows the loader stored in Slot B. Earlier kits may have no version information. Use the loader check for a full comparison before updating. A matching number alone cannot establish integrity.
+
+After OpenWrt boots, look for `air6_loader.version=` in `/proc/cmdline` to identify the loader used for this boot. Replacing files on disk cannot change this value until a new boot. Its absence does not identify an earlier release. Hardware confirmation is pending.
+
 ### Existing installations
 
 **Do not use a direct-reading image with the v1.0.0 loader.** Installing a new PC package or running OpenWrt `sysupgrade` leaves the loader in Slot B unchanged. LuCI and SSH upgrades skip the installer's compatibility checks.
 
 The [warm restart fix for Wi-Fi](BUILDING.md#hardware-handoff) is included in this loader. The v1.0.1 loader lacks this step.
 
-A clean reinstall requires a matching loader. The CLI can update a recognized loader separately. Stop if the installed files are unknown or damaged.
+A clean reinstall requires a matching loader. The GUI and CLI can update a recognized loader separately. Stop if the installed files are unknown or damaged.
 
 ---
 

@@ -264,6 +264,26 @@ occurs after interruption. Recover from the preserved stock shell.
 
 Both builds are reproducible (fixed `SOURCE_DATE_EPOCH`, stripped, no build IDs or host paths) and run in an ARM64 Linux environment with the OpenWrt AArch64 musl toolchain (`aarch64-openwrt-linux-musl-gcc`).
 
+### Package versions
+
+Edit `INSTALLER_VERSION` in `installer/versions.py` and the independent
+[loader version](loader/VERSION) only when their respective releases change.
+Keep the loader file LF-terminated. After reviewing loader changes, regenerate
+`loader/SOURCES.sha256` from all tracked loader files except the manifest
+itself. Build the kit before the RAM runtime. The build copies VERSION into
+`usr/libexec/air6-boot/`, signs no files and hashes VERSION with its siblings.
+The packer requires a matching regular file with mode 0644.
+
+Both entry points support `--version`. The Web configuration and device
+inspection result expose `installer_version` and `bundled_loader_version`.
+The read-only probe reports `inspection.overlay.loader_version` and
+`loader_version_status` (available, unversioned, not_installed, invalid or
+unreadable). It reads at most 13 bytes of version data. A missing file is
+not proof of a particular release. Maintenance still exports the full kit
+and accepts only the packaged SHA-256 or the reviewed unversioned PREVIOUS
+archive. A dry run reports current_version and target_version, with null
+for the unversioned kit. Keep the saved kit and use both hashes for restore.
+
 ### 1. Build the Persistent Boot Loader (`kit/`)
 
 Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, dtc, xxd, `patch`, and GNU Make.
@@ -341,6 +361,12 @@ shasum -a 256 -c SOURCE.sha256
 (cd kit/usr/libexec/air6-boot && shasum -a 256 -c SHA256SUMS)
 (cd installer-runtime/bin && shasum -a 256 -c SHA256SUMS)
 ```
+
+Also run `python3 tests/test-web-gui.py` with Node available. Verify both
+`--version` commands in the extracted package and compare `loader/VERSION`
+with `kit/usr/libexec/air6-boot/VERSION`. Include both files, the agent, the
+kit archive and the runtime manifests in `SOURCE.sha256`. Reproduce the tar
+twice and publish its separate SHA256SUMS only after hardware qualification.
 
 ### ARM64 Linux VM integration tests
 

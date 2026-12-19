@@ -521,9 +521,9 @@ def main(args):
         original_load_ready(target, env, partition, retry)
         verify_p46(loop)
     original_acknowledge = flow.acknowledge
-    def acknowledge_with_data_check(root, loop):
+    def acknowledge_with_data_check(root, loop, bootargs=None):
         verify_p46(loop)
-        original_acknowledge(root, loop)
+        original_acknowledge(root, loop, bootargs)
         verify_p46(loop)
         if p46_reference is not None:
             print('PASS every p46 byte preserved across real kexec load and packaged bootcount', flush=True)

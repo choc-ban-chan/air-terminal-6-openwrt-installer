@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'installer'))
 import web_platform
+import versions
 import web_ui
 from web_assets import BODY, SCRIPT, STYLE, TEXT
 
@@ -69,6 +70,20 @@ class GuiIntegrationTest(unittest.TestCase):
             if path.endswith('.css'):
                 self.assertNotIn(b'http://', body)
                 self.assertNotIn(b'https://', body)
+
+    def test_package_versions(self):
+        for script in ('air6-install.py', 'air6-web-ui.py'):
+            result = subprocess.run([sys.executable, str(ROOT / 'installer' / script), '--version'],
+                                    text=True, capture_output=True, check=True, timeout=5)
+            self.assertEqual(result.stdout.strip(), f'Air6 Installer {versions.INSTALLER_VERSION} '
+                             f'(Loader {versions.LOADER_VERSION})')
+        for language in ('ja', 'en'):
+            for value in versions.package_versions().values():
+                self.assertIn(value, TEXT[language]['subtitle'])
+        for bad in (b'01.2.3\n', b'4.3', b'1.2.3 x=y\n', b'1.2.3\n\n', b'1000.0.0\n', b'4.3.2\0\n'):
+            with self.assertRaises(ValueError):
+                versions.parse_loader_version(bad)
+        self.assertEqual(versions.parse_loader_version(b'999.0.123\n'), '999.0.123')
 
     def test_all_warning_codes_and_plan_contracts(self):
         sha = 'a' * 64

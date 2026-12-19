@@ -1037,7 +1037,52 @@ async function testExpectedHashes() {
   console.log('PASS JA/EN expected hashes before and after live checks for both slots, both partial cases, single images and mismatches');
 }
 
+async function testLoaderVersions() {
+  const { context, doc } = createHarness(async () => ({ body: {} }));
+  await flush();
+  const run = s => vm.runInContext(s, context);
+  const state = run('actState');
+  run("config={bundled_loader_version:'4.5.6',snapshot:{inspection:{overlay:{installed:true}}}}");
+  const overlay = run('config.snapshot.inspection.overlay');
+  const render = () => context.buildActionSetupControls('loader-update');
+  for (const language of ['en', 'ja']) {
+    run("lang='" + language + "'");
+    const labels = text[language];
+    state.loaderDryRun = null;
+    for (const status of ['not_installed', 'unversioned', 'invalid', 'unreadable']) {
+      overlay.installed = status !== 'not_installed';
+      overlay.loader_version_status = status;
+      assert.ok(render().textContent.includes(labels['loader_' + status]));
+      assert.ok(!render().textContent.includes(labels.loader_same_note));
+    }
+    overlay.loader_version_status = 'available';
+    for (const value of ['4.5.5', '4.5.6', '4.5.7']) {
+      overlay.loader_version = value;
+      const page = render().textContent;
+      assert.ok(page.includes(value) && page.includes('4.5.6') && page.includes(labels.loader_unchecked));
+      assert.ok(!page.includes(labels.loader_same_note));
+    }
+    const dr = state.loaderDryRun = { current_version: '4.5.6', target_version: '4.5.6' };
+    assert.ok(!render().textContent.includes(labels.loader_same_note));
+    dr.current_sha256 = 'a'.repeat(64);
+    dr.target_sha256 = 'b'.repeat(64);
+    const mismatch = render();
+    assert.ok(mismatch.textContent.includes(labels.loader_number_match));
+    assert.ok(!mismatch.textContent.includes(labels.loader_same_note));
+    assert.ok(mismatch.querySelector('details').textContent.includes(dr.current_sha256));
+    dr.current_version = null;
+    assert.ok(render().textContent.includes(labels.loader_unversioned));
+    dr.current_version = dr.target_version;
+    dr.current_sha256 = dr.target_sha256;
+    assert.ok(render().textContent.includes(labels.loader_same_note));
+    context.syncActionDefaults('loader-update');
+    assert.equal(state.loaderDryRun, null);
+  }
+  console.log('PASS JA/EN loader inspection, missing and malformed metadata, comparison and stale preview reset');
+}
+
 async function main() {
+  await testLoaderVersions();
   await testExpectedHashes();
   await testImageReplacement();
   await testHomeAndBilingualAndWarnings();

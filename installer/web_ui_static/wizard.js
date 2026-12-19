@@ -248,6 +248,7 @@ function confirmSetupModal(params,review){
 
 async function startJobUI(action,params,confirmation,opts){
   busy=true;cursor=0;
+  if(action==='inspect'||(action==='loader-update'&&!params.preview))actState.loaderDryRun=null;
   const targetDesc=params.target?action+' ('+params.target+')':params.slot?action+' (Slot '+params.slot.toUpperCase()+')':params.mode?action+' ('+params.mode+')':action;
   lastRunContext={
     action,
@@ -346,7 +347,8 @@ function renderDoneExtra(action,job){
   if(action==='loader-update'&&r){
     hasRows=true;
     dl.append(
-      el('dt',{textContent:t('result_status')}),el('dd',{textContent:r.status==='no-op'?t('result_noop'):t('result_updated')})
+      el('dt',{textContent:t('result_status')}),el('dd',{textContent:r.status==='no-op'?t('result_noop'):t('result_updated')}),
+      el('dt',{textContent:t('loader_installed')}),el('dd',{textContent:r.target_version||t('loader_unversioned')})
     );
   }
   if((action==='selective-restore'||action==='image-write')&&r&&r.partitions){

@@ -329,7 +329,7 @@ def openwrt_root(work, loop, args):
     return root, payload
 
 
-def acknowledge(root, loop):
+def acknowledge(root, loop, bootargs=None):
     misc, partition = f'{loop}p1', f'{loop}p44'
     kernel_hash = installer.digest(partition)
     for slot, filesystem, retry in [('a', 'overlay', 1), ('b', 'tmpfs', 1),
@@ -337,7 +337,8 @@ def acknowledge(root, loop):
         with open(misc, 'r+b') as stream:
             stream.seek(2066); stream.write(bytes([retry]))
         before = bytearray(read_at(misc, 0, 512 * 1024))
-        put(root, '/proc/cmdline', f'bootslot={slot}\n')
+        line = bootargs if bootargs and (slot, filesystem) == ('b', 'overlay') else f'bootslot={slot}'
+        put(root, '/proc/cmdline', line + '\n')
         put(root, '/proc/mounts', f'{filesystem} / {filesystem} rw 0 0\n')
         run('chroot', root, '/etc/init.d/bootcount', 'boot')
         if slot == 'b':
@@ -521,11 +522,11 @@ def main(args):
                 print('PASS character major, minor and registration boundaries', flush=True)
                 for failure in ('malformed', 'timeout'):
                     started = time.monotonic()
-                    run(target / 'air6-stock-s00', expected=1,
+                    log = run(target / 'air6-stock-s00', expected=1,
                         env=dict(env, AIR6_RPC_FAILURE=failure), capture=True)
                     elapsed = time.monotonic() - started
                     events = (fixture / 'events').read_text().splitlines()
-                    assert 'real-kexec-load-succeeded' in events and 'kexec-unloaded' in events
+                    assert 'real-kexec-load-succeeded' in events and 'kexec-unloaded' in events, (events, log)
                     assert 'unexpected-loader-persistent-write' not in events
                     assert Path('/sys/kernel/kexec_loaded').read_text().strip() == '0'
                     assert unused_bytes(partition) == unused_before
@@ -571,6 +572,14 @@ def main(args):
                     if created_launcher:
                         launcher.unlink()
                 events = (fixture / 'events').read_text().splitlines()
+                # This is the final /chosen/bootargs passed to kexec_load, after kexec-tools.
+                version = (ROOT / 'loader/VERSION').read_text().strip()
+                root_id = installer.geometry(work / 'trial.img')[45]['uuid'].lower()
+                bootargs = [event for event in events if event.startswith('console=')]
+                assert bootargs == [f'console=ttyS0,115200 root=PARTUUID={root_id} rootfstype=squashfs rootwait ro '
+                                'bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3 '
+                                f'air6_loader.version={version}'], bootargs
+                print(f'PASS kexec_load bootargs, {len(bootargs[0])} bytes, one loader version {version}', flush=True)
                 expected = ['ethernet-up',
                             'nonzero-kaslr-seed-in-kexec-load', 'real-kexec-load-succeeded',
                             'procd-watchdog-query',
@@ -591,7 +600,7 @@ def main(args):
                 shutil.rmtree(fixture)
                 fixtures(work, loop, args.kit)
                 load_ready(target, env, partition, retry=2)
-                acknowledge(root, loop)
+                acknowledge(root, loop, bootargs[0])
                 assert read_at(misc, 2066, 1) == bytes([0])
                 print('PASS warm retry 1 -> 2 accepted and cleared by bootcount', flush=True)
                 # Two incomplete warm boots instead lead to stock B at 3.
@@ -618,7 +627,7 @@ def main(args):
                     load_ready(target, env, partition)
                     print(f'PASS Stock B loaded the kernel immediately after sysupgrade {mode}', flush=True)
                     verify_config_restore(root, loop, mode)
-                acknowledge(root, loop)
+                acknowledge(root, loop, bootargs[0])
                 shutil.rmtree(fixture)
                 fixtures(work, loop, args.kit)
                 # A valid standard update can replace unusable old contents.

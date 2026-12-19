@@ -277,7 +277,11 @@ static int kexec(const char *operation)
 	if (!child) {
 		if (setenv("LD_PRELOAD", preload, 1)) _exit(127);
 		if (!strcmp(operation, "-l")) {
-			snprintf(append, sizeof(append), "--append=console=ttyS0,115200 root=PARTUUID=%s rootfstype=squashfs rootwait ro bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3", root_uuid);
+			int n = snprintf(append, sizeof(append),
+				"--append=console=ttyS0,115200 root=PARTUUID=%s rootfstype=squashfs rootwait ro "
+				"bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3 "
+				"air6_loader.version=" AIR6_LOADER_VERSION, root_uuid);
+			if (n < 0 || (size_t)n >= sizeof(append)) _exit(127);
 			snprintf(dtb, sizeof(dtb), "--dtb=%s/handoff.dtb", ram);
 			snprintf(kernel, sizeof(kernel), "%s/Image", ram);
 			execl(TOOLS "/kexec", "kexec", "-c", "-l", kernel, dtb, append, (char *)NULL);

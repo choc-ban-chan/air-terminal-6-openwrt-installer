@@ -31,9 +31,15 @@ dtc -I dts -O dtb -o "$work/memory.dtb" "$here/dts/air6-memory-map.dts"
 xxd -i -n qualified_memory_dtb "$work/memory.dtb" |
     sed -e 's/^unsigned char/_Alignas(8) static const unsigned char/' \
         -e 's/^unsigned int/static const unsigned int/' > "$work/qualified-memory-reference.h"
+# Exactly one canonical numeric triplet with a terminating LF.
+version=$(cat "$here/VERSION")
+printf '%s\n' "$version" | cmp - "$here/VERSION"
+printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]{0,2})([.](0|[1-9][0-9]{0,2})){2}$'
+[ "$(wc -l < "$here/VERSION")" -eq 1 ]
+install -m 0644 "$here/VERSION" "$runtime/VERSION"
 flags="-Os -ffunction-sections -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror"
 for file in io storage reserve stock-s00 wifi; do
-    "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
+    "$cc" $flags -DAIR6_LOADER_VERSION="\"$version\"" -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -c "$here/src/$file.c" -o "$work/$file.o"
 done
 "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$work" -I"$here/src" -I"$here/fit" \

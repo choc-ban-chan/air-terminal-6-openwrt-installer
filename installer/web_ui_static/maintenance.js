@@ -115,6 +115,7 @@ function syncActionDefaults(id){
     else if(runningSlot==='b'){actState.iwSlotAMode=false;actState.iwRecoverySlot='b'}
   }
   if(id==='loader-update'){
+    actState.loaderDryRun=null;
     actState.loaderSlotAMode=runningSlot==='a';
   }
   if(id==='reflash'){
@@ -193,7 +194,7 @@ function buildActionParams(id,forPreview){
   }else if(id==='loader-update'){
     p.dry_run=false;
     p.backup=actState.loaderBackup.trim();
-    if(actState.loaderDryRun){
+    if(loaderComparison()){
       p.current_sha256=actState.loaderDryRun.current_sha256;
       p.target_sha256=actState.loaderDryRun.target_sha256;
     }
@@ -253,6 +254,11 @@ function paramsKeyFor(id,params){
   return JSON.stringify([id,clean]);
 }
 
+function loaderComparison(){
+  const dr=actState.loaderDryRun;
+  return dr&&[dr.current_sha256,dr.target_sha256].every(hash=>/^[a-f0-9]{64}$/.test(hash))?dr:null;
+}
+
 function checkActionReadyForPlan(id){
   if(!ipValue())return {ok:false,reason:lang==='ja'?'接続設定で PC の有線 LAN IP を指定してください。':'Set your PC Ethernet IP in connection settings first.'};
   if(id==='backup'){
@@ -268,7 +274,7 @@ function checkActionReadyForPlan(id){
     return {ok:true};
   }
   if(id==='loader-update'){
-    if(!actState.loaderDryRun)return {ok:false,reason:''};
+    if(!loaderComparison())return {ok:false,reason:''};
     if(actState.loaderDryRun.current_sha256===actState.loaderDryRun.target_sha256)return {ok:false,noop:true,reason:t('loader_same_note')};
     if(actState.loaderSlotAMode&&!actState.loaderRecoveryBackup.trim())return {ok:false,reason:''};
     if(!actState.loaderBackup.trim())return {ok:false,reason:''};
@@ -592,6 +598,13 @@ function buildActionSetupControls(id){
     return wrap;
   }
   if(id==='loader-update'){
+    const dr=loaderComparison();
+    const installed=dr?(dr.current_version||t('loader_unversioned')):installedLoaderText(st?.overlay);
+    wrap.append(el('dl',{className:'summary-dl'},
+      el('dt',{textContent:t('loader_installed')}),el('dd',{textContent:installed}),
+      el('dt',{textContent:t('loader_bundled')}),el('dd',{textContent:dr?.target_version||config?.bundled_loader_version||t('unknown')})
+    ));
+    if(!dr&&st?.overlay?.installed)wrap.append(el('p',{className:'hint',textContent:t('loader_unchecked')}));
     wrap.append(el('p',{className:'info-note',textContent:t('loader_check_hint')}));
     wrap.append(el('label',{className:'check-line'},
       el('input',{type:'checkbox',checked:actState.loaderSlotAMode,onchange:e=>{
@@ -607,8 +620,7 @@ function buildActionSetupControls(id){
     const checkBtn=el('button',{type:'button',className:'primary',textContent:t('loader_check_btn'),disabled:busy||(actState.loaderSlotAMode&&!actState.loaderRecoveryBackup.trim()),onclick:()=>runLoaderDryRun()});
     wrap.append(el('div',null,checkBtn));
 
-    if(actState.loaderDryRun){
-      const dr=actState.loaderDryRun;
+    if(dr){
       const same=dr.current_sha256===dr.target_sha256;
       const diffText=['add','replace','remove'].map(k=>dr[k]&&dr[k].length?k+': '+dr[k].join(', '):'').filter(Boolean).join(' | ')||t('imp_none');
       const dl=el('dl',{className:'summary-dl'},
@@ -616,10 +628,12 @@ function buildActionSetupControls(id){
         el('dt',{textContent:t('loader_target_lbl')}),el('dd',{textContent:dr.target_sha256}),
         el('dt',{textContent:t('loader_diff_lbl')}),el('dd',{textContent:diffText})
       );
-      wrap.append(dl);
+      wrap.append(el('details',null,el('summary',{textContent:t('loader_details')}),dl));
       if(same){
         wrap.append(el('p',{className:'info-note',textContent:t('loader_same_note')}));
       }else{
+        const sameNumber=dr.current_version&&dr.current_version===dr.target_version;
+        wrap.append(el('p',{className:'info-note',textContent:t(sameNumber?'loader_number_match':'loader_different')}));
         wrap.append(buildFolderField(t('loader_backup_lbl'),actState.loaderBackup,'new','loader-backup',v=>{actState.loaderBackup=v;onEdit()}));
       }
     }else{
@@ -898,7 +912,7 @@ function updateActionDynamic(id){
   const previewBadge=$('act-preview-badge');
   const previewNote=$('act-preview-note');
   if(previewBtn){
-    const supportsPreview=!meta.readOnly&&!(id==='loader-update'&&!actState.loaderDryRun);
+    const supportsPreview=!meta.readOnly&&!(id==='loader-update'&&!loaderComparison());
     const wrap=$('act-preview-wrap');
     if(wrap)wrap.hidden=!supportsPreview;
     previewBtn.disabled=busy||!ready.ok||noopBlocked;

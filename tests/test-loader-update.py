@@ -17,6 +17,7 @@ from device import kit_files
 from device_gpt import Windows
 from images import MIB, digest
 from loader_update import PREVIOUS
+from versions import package_versions, LOADER_VERSION
 
 vm = fixture.flow.installer
 
@@ -70,15 +71,28 @@ def main(args, work):
         if not error:
             return json.loads(output.splitlines()[-1])['result']
 
+    def inspect(status, version=None):
+        output = fixture.device_session('device-inspect', loop, work, args)
+        result = json.loads(output.splitlines()[-1])['result']
+        assert all(result[k] == v for k, v in package_versions().items())
+        overlay_info = result['inspection']['overlay']
+        assert overlay_info['loader_version_status'] == status, overlay_info
+        assert overlay_info['loader_version'] == version
+
     with vm.loop(disk) as loop:
+        # The synthetic split above changed the extent without shrinking the old filesystem.
+        fixture.original_run('mkfs.ext4', '-q', '-F', loop + 'p43')
         unchanged = protected()
+        inspect('not_installed')
         with overlay(True) as root:
             subprocess.run(['tar', '-xf', args.previous, '-C', root], check=True)
         check(args.previous)
+        inspect('unversioned')
         preview = update(['--dry-run'])
+        assert preview['current_version'] is None and preview['target_version'] == LOADER_VERSION
         assert preview['current_sha256'] == PREVIOUS and preview['target_sha256'] == candidate
-        assert [len(preview[k]) for k in ('add', 'remove', 'replace')] == [1, 2, 6]
-        print('PASS preview 1 addition, 2 removals and 6 replacements', flush=True)
+        assert [len(preview[k]) for k in ('add', 'remove', 'replace')] == [2, 2, 6]
+        print('PASS preview 2 additions, 2 removals and 6 replacements', flush=True)
         apply = ['--current-sha256', PREVIOUS, '--target-sha256', candidate]
         for case in ('extra', 'symlink', 'missing', 'unknown'):
             with overlay(True) as root:
@@ -108,6 +122,35 @@ def main(args, work):
         print('PASS injected staging sync failure preserved old loader and saved archive', flush=True)
         assert update(apply + ['--backup', work / 'old'])['status'] == 'updated'
         check(current)
+        inspect('available', LOADER_VERSION)
+        for data in (b'1.0.0\n', b'999.999.999\n', b'01.2.3\n', b'1.2.3\x00\n', b'1.2.3', b'1.2.3\n\n',
+                     b'1.1.1 x=y\n', b'x' * 4096, None):
+            with overlay(True) as root:
+                path = root / 'usr/libexec/air6-boot/VERSION'
+                path.rename(view / 'version')
+                if data is None:
+                    path.symlink_to('/etc/passwd')
+                else:
+                    path.write_bytes(data)
+                    path.chmod(0o644)
+            if data in (b'1.0.0\n', b'999.999.999\n'):
+                inspect('available', data.decode().strip())
+            else:
+                inspect('unreadable' if data is None else 'invalid')
+            update(['--dry-run'], 'loader')
+            with overlay(True):
+                (view / 'version').replace(path)
+        # The same displayed version cannot authorize a modified runtime.
+        with overlay(True) as root:
+            path = root / 'usr/libexec/air6-boot/air6-fit'
+            original = path.read_bytes()
+            path.write_bytes(b'corrupt')
+        inspect('available', LOADER_VERSION)
+        update(['--dry-run'], 'loader')
+        with overlay(True):
+            path.write_bytes(original)
+        check(current)
+        print('PASS bounded version probe and rejection of unknown kits even with a matching version', flush=True)
         assert digest(work / 'old/kit.tar') == PREVIOUS
         before = digest(disk)
         update(apply + ['--backup', work / 'stale'], 'changed since preview')
@@ -119,6 +162,7 @@ def main(args, work):
         assert update(restore)['status'] == 'updated'
         assert digest(work / 'new/kit.tar') == candidate
         check(args.previous)
+        inspect('unversioned')
         print('PASS old -> new -> old, no-op, stale preview, ownership, modes, links, bytes and non-target disk', flush=True)
 
 
@@ -126,5 +170,5 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     for name in ('runtime', 'previous', 'device-fixture'):
         parser.add_argument('--' + name, required=True, type=Path)
-    with tempfile.TemporaryDirectory() as temporary:
+    with fixture.boot_areas(), tempfile.TemporaryDirectory() as temporary:
         main(parser.parse_args(), Path(temporary))

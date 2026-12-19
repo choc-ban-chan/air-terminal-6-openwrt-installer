@@ -724,6 +724,34 @@ static bool same_loader(const char *root, bool active)
 	    !same_file(root, BOOT_DIR "air6-stock-s00", true)) return false;
 	return !strcmp(root, "kit") ? runtime_count(runtime) > 0 : staged_runtime(runtime);
 }
+/* Report metadata only. A complete kit comparison is reserved for maintenance. */
+static const char *loader_version(const char *root, char version[13])
+{
+	char path[1024], data[13];
+	struct stat st;
+	if (!loader_dirs(root) || !hook_matches(root)) return "unreadable";
+	snprintf(path, sizeof(path), "%s/" BOOT_DIR "VERSION", root);
+	if (lstat(path, &st)) return errno == ENOENT ? "unversioned" : "unreadable";
+	if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid || st.st_gid ||
+	    (st.st_mode & 07777) != 0644) return "unreadable";
+	if (st.st_size < 6 || st.st_size >= (off_t)sizeof(data)) return "invalid";
+	int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) return "unreadable";
+	ssize_t n = read(fd, data, sizeof(data));
+	close(fd);
+	if (n != st.st_size) return "unreadable";
+	if (data[n - 1] != '\n' || memchr(data, 0, n)) return "invalid";
+	data[n - 1] = 0;
+	regex_t pattern;
+	if (regcomp(&pattern, "^(0|[1-9][0-9]{0,2})([.](0|[1-9][0-9]{0,2})){2}$", REG_EXTENDED | REG_NOSUB))
+		return "unreadable";
+	int invalid = regexec(&pattern, data, 0, NULL, 0);
+	regfree(&pattern);
+	if (invalid) return "invalid";
+	memcpy(version, data, n);
+	return "available";
+}
+
 enum overlay_op { OVERLAY_PROBE, OVERLAY_VERIFY, OVERLAY_INSTALL };
 static void overlay(enum overlay_op op, char answer[1024])
 {
@@ -739,6 +767,9 @@ static void overlay(enum overlay_op op, char answer[1024])
 	if (mount(name, view, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload")) fail("overlay probe mount failed");
 	view_mounted = true;
 	bool exists = existing_kit();
+	char version[13] = "";
+	const char *status = "not_installed";
+	if (op == OVERLAY_PROBE && exists) status = loader_version(root, version);
 	if (op == OVERLAY_VERIFY && (!exists || !same_loader(root, true)))
 		fail("installed loader missing or differs from this kit; reflash cannot update the loader");
 	if (umount(view)) fail("overlay probe unmount failed");
@@ -788,8 +819,12 @@ static void overlay(enum overlay_op op, char answer[1024])
 		if (strcmp(before, after)) fail("SquashFS prefix changed");
 	}
 	close(disk); close(loop); overlay_fd = -1;
-	snprintf(answer, 1024, "{\"installed\":%s,\"prefix_bytes\":%" PRIu64 ",\"prefix_sha256\":\"%s\"}",
-		 exists || install ? "true" : "false", prefix, before);
+	char metadata[128] = "";
+	if (op == OVERLAY_PROBE)
+		snprintf(metadata, sizeof(metadata), ",\"loader_version_status\":\"%s\",\"loader_version\":%s%s%s",
+			 status, *version ? "\"" : "", *version ? version : "null", *version ? "\"" : "");
+	snprintf(answer, 1024, "{\"installed\":%s,\"prefix_bytes\":%" PRIu64 ",\"prefix_sha256\":\"%s\"%s}",
+		 exists || install ? "true" : "false", prefix, before, metadata);
 }
 static int kernel_target(int flags, uint64_t *size)
 {

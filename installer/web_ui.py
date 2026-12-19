@@ -22,6 +22,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import device
+import versions
 from device_transport import Session
 from images import MIB, digest, regular
 from operations import Operation, edits_fota, normalized, destructive, plan, failure, session_failure, setup_steps, public_result, requires_live_plan
@@ -138,7 +139,7 @@ class App:
         except OSError:
             addresses, error = [], 'Choose the PC Ethernet IPv4 address manually'
         with self.lock:
-            return {'addresses': addresses, 'address_error': error, 'roots': self.folders.catalogue(),
+            return {**versions.package_versions(), 'addresses': addresses, 'address_error': error, 'roots': self.folders.catalogue(),
                     'backup': '', 'advertise': self.advertise,
                     'snapshot': self.snapshot, 'backup_done': self.backup_done,
                     'active_job': self.active['id'] if self.active else None}
@@ -357,7 +358,9 @@ class App:
                     self.event(job, 'finished_step', step=step)
 
                 with self.lock:
-                    if not params.get('preview') and action in ('setup', 'install', 'reflash', 'format-data', 'rollback', 'image-write', 'selective-restore'):
+                    if not params.get('preview') and (action in ('setup', 'install', 'reflash', 'format-data',
+                                                                 'rollback', 'image-write', 'selective-restore') or
+                                                       (action == 'loader-update' and not params.get('dry_run'))):
                         self.snapshot = None
                 result = public_result(operation.execute(
                     session, confirmed=job['_confirmed'], finished=finished,
@@ -583,6 +586,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description='Air Terminal 6 local installation and recovery web interface')
+    versions.add_version_option(parser)
     parser.add_argument('--port', type=int, default=0, help='loopback web port; default: automatic')
     parser.add_argument('--advertise', default='', help='default PC IPv4 address advertised to the device')
     parser.add_argument('--no-browser', action='store_true')

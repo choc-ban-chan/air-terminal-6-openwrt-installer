@@ -12,11 +12,13 @@ import subprocess
 import tarfile
 from pathlib import Path
 
+import versions
 from images import backup, rollback, compare, geometry
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    versions.add_version_option(parser)
     sub = parser.add_subparsers(dest='action', required=True)
     for action in ('backup', 'rollback'):
         p = sub.add_parser(action)
@@ -98,7 +100,7 @@ def main():
         elif args.action == 'verify':
             print(f'Identical across all {compare(args.original, args.restored)} bytes.')
         elif args.action == 'inspect':
-            print(json.dumps(geometry(args.image), indent=2))
+            print(json.dumps({**geometry(args.image), **versions.package_versions()}, indent=2))
         else:
             # No Linux tools, root APIs or native extensions are imported on the PC path.
             from linux_vm import install

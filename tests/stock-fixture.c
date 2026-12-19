@@ -303,6 +303,12 @@ int ioctl(int fd, int request, ...)
 				    fdt_getprop(fdt, chosen, "atag,devinfo", &length) || length != -FDT_ERR_NOTFOUND ||
 				    fdt_getprop(fdt, chosen, "atag,chipid", &length) || length != -FDT_ERR_NOTFOUND)
 					abort();
+				const char *args = fdt_getprop(fdt, chosen, "bootargs", &length);
+				/* kexec-tools pads the string property to a word boundary. */
+				if (!args || length < 2 || length > 512 || !memchr(args, 0, length)) abort();
+				size_t padding = (size_t)length - strlen(args);
+				if (padding > 4 || memcmp(args + length - padding, (char[4]){0}, padding)) abort();
+				note(args);
 				const unsigned char *seed = fdt_getprop(fdt, chosen, "kaslr-seed", &length);
 				if (!seed || length != 8 || !memcmp(seed, (unsigned char[8]){0}, 8)) abort();
 				glob_t files;

@@ -9,6 +9,21 @@ Start at [main in stock-s00.c](src/stock-s00.c). The module ABI, device
 paths, reset sequence and physical memory map are specific to this board
 and stock release. An OpenWrt sysupgrade leaves the loader in place.
 
+## Loader identity
+
+[VERSION](VERSION) supplies both the installed file and the build-time value
+that S00 appends once as `air6_loader.version=` to the kexec command line.
+The string is a numeric triplet with one to three ASCII digits per component,
+no leading zeros except for zero itself, and one final LF. S00 does not read
+the overlay file to construct boot arguments. The command line identifies
+the booted loader even after a kit exchange on disk.
+
+The dotted key follows Linux module parameter syntax. Linux retains the
+command line in `/proc/cmdline` and ignores an unclaimed dotted key when
+building init arguments. No new device tree property is required.
+The VM checks the final bootargs at kexec_load. Reading the value after
+handoff on the router still needs hardware testing.
+
 ## Boot sequence
 
 1. [The init hook](init/init.d/air6-openwrt) calls [air6-autoboot](init/air6-autoboot)

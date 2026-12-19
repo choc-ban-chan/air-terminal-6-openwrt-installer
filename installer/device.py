@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 import boot
+import versions
 from boot import boot_control
 import backup
 from backup import checked_device_backup
@@ -299,6 +300,8 @@ def validate_files(files, previous=False):
     if previous:
         required.remove('air6_power_retire.ko')
         required.update(('air6_b01_retire.ko', 'air6-fdt-reserve'))
+    else:
+        required.add('VERSION')
     if entries.keys() != required:
         raise ValueError('unexpected or missing release kit files')
     expected = {base + n for n in entries} | {base + 'SHA256SUMS', 'usr/libexec/air6-autoboot',
@@ -319,6 +322,10 @@ def validate_files(files, previous=False):
     for name, expected in entries.items():
         if hashlib.sha256(files[base + name][0]).hexdigest() != expected:
             raise ValueError('kit digest differs: ' + name)
+    if not previous:
+        data, _, mode = files[base + 'VERSION']
+        if mode != 0o644 or versions.parse_loader_version(data) != versions.LOADER_VERSION:
+            raise ValueError('Loader VERSION differs from the bundled release')
     return entries
 
 

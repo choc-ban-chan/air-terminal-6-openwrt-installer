@@ -5,10 +5,14 @@ import json
 import re
 from pathlib import Path
 
+import versions
+
 STATIC_DIR = Path(__file__).resolve().parent / 'web_ui_static'
 SCRIPT_FILES = ('core.js', 'storage.js', 'wizard.js', 'maintenance.js', 'app.js')
 
 TEXT = json.loads((STATIC_DIR / 'i18n.json').read_text(encoding='utf-8'))
+for labels in TEXT.values():
+    labels['subtitle'] = labels['subtitle'].format(**versions.package_versions())
 STYLE = (STATIC_DIR / 'ui.css').read_text(encoding='utf-8')
 BODY = (STATIC_DIR / 'ui.html').read_text(encoding='utf-8')
 

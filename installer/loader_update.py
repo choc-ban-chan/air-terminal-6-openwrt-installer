@@ -4,6 +4,7 @@ from pathlib import Path
 
 import backup
 import device
+import versions
 from images import MIB, digest, regular
 
 # One migration source predates the current runtime file list.
@@ -46,6 +47,8 @@ def run(session, operation):
     if any(mode not in (0o644, 0o755) for _, link, mode in current.values() if not link):
         raise ValueError('unexpected loader permissions')
     report = dict(current_sha256=before, target_sha256=target,
+                  current_version=None if before == PREVIOUS else versions.LOADER_VERSION,
+                  target_version=None if target == PREVIOUS else versions.LOADER_VERSION,
                   add=sorted(files.keys() - current.keys()), remove=sorted(current.keys() - files.keys()),
                   replace=sorted(k for k in current.keys() & files.keys() if current[k] != files[k]))
     if operation.params.get('dry_run'):
