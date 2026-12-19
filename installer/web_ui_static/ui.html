@@ -1,0 +1,319 @@
+<div class="shell">
+  <header class="top">
+    <button type="button" class="brand" id="brand-home">
+      <h1 data-i18n="title"></h1>
+      <p data-i18n="subtitle"></p>
+    </button>
+    <div class="top-right">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" id="lang-ja" data-lang="ja" aria-pressed="false">日本語</button>
+        <button type="button" id="lang-en" data-lang="en" aria-pressed="true">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" role="alert" hidden></div>
+
+  <!-- Home: Strictly 2 entries -->
+  <section id="view-home" class="home-wrap">
+    <h2 data-i18n="home_title"></h2>
+    <div class="home-grid">
+      <button type="button" class="home-card" id="go-install">
+        <div>
+          <strong data-i18n="install_tab"></strong>
+          <p data-i18n="home_install_desc"></p>
+        </div>
+        <span class="card-cue" data-i18n="home_install_cue"></span>
+      </button>
+      <button type="button" class="home-card" id="go-recovery">
+        <div>
+          <strong data-i18n="recovery_tab"></strong>
+          <p data-i18n="home_recovery_desc"></p>
+        </div>
+        <span class="card-cue" data-i18n="home_recovery_cue"></span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Active Flow Container -->
+  <section id="view-flow" hidden>
+    <div class="flow-nav">
+      <button type="button" class="ghost" id="btn-home">← <span data-i18n="home_back"></span></button>
+      <div class="stepper" id="stepper"></div>
+    </div>
+
+    <!-- Step 1: Prepare (shared) -->
+    <div class="card" id="step-prepare">
+      <h2 data-i18n="prep_title"></h2>
+      <p class="sub" data-i18n="prep_sub"></p>
+      <div class="prep-list">
+        <div class="prep-item"><p data-i18n="prep_uart"></p></div>
+        <div class="prep-item"><p data-i18n="prep_lan"></p></div>
+        <div class="prep-item">
+          <p data-i18n="prep_ip"></p>
+          <p class="prep-sub" id="os-guide"></p>
+          <div class="prep-mono" id="os-fields"></div>
+          <p class="prep-sub"><a id="network-doc" target="_blank" rel="noreferrer" data-i18n="os_doc"></a></p>
+        </div>
+      </div>
+      <div class="actions-bar right">
+        <button type="button" class="primary" id="btn-prep-next" data-i18n="next_btn"></button>
+      </div>
+    </div>
+
+    <!-- Step 2: Connect (shared) -->
+    <div class="card" id="step-connect" hidden>
+      <h2 data-i18n="connection"></h2>
+      <p class="sub" data-i18n="connection_help"></p>
+      <div class="stack-fields">
+        <div class="field">
+          <div class="label-row">
+            <label for="uart-select" data-i18n="serial"></label>
+            <button type="button" class="link-btn" id="uart-refresh" data-i18n="refresh_ports"></button>
+          </div>
+          <select id="uart-select"></select>
+          <div id="uart-manual-wrap" hidden>
+            <input type="text" id="uart-manual" placeholder="/dev/cu.usbserial-..." autocomplete="off">
+          </div>
+        </div>
+        <div class="field">
+          <div class="label-row">
+            <label for="address" data-i18n="address"></label>
+            <button type="button" class="link-btn" id="ip-refresh" data-i18n="refresh_ports"></button>
+          </div>
+          <select id="address"></select>
+          <div id="manual-ip-wrap" hidden>
+            <input type="text" id="manual-address" placeholder="192.168.3.250" inputmode="decimal" autocomplete="off">
+          </div>
+        </div>
+      </div>
+      <div id="rec-direct-wrap" class="mt16" hidden>
+        <button type="button" class="link-btn" id="btn-rec-direct" data-i18n="skip_inspect_rec"></button>
+        <p class="hint" data-i18n="skip_inspect_rec_hint"></p>
+      </div>
+      <div class="actions-bar">
+        <button type="button" id="btn-conn-back" data-i18n="back"></button>
+        <button type="button" class="primary" id="btn-connect" data-i18n="connect_btn"></button>
+      </div>
+    </div>
+
+    <!-- Install Step 3: Image -->
+    <div class="card" id="step-install-image" hidden>
+      <div id="already-installed-box" class="notice" hidden>
+        <p id="already-installed-msg" data-i18n="already_installed"></p>
+        <div class="mt10"><button type="button" class="primary" id="switch-to-rec" data-i18n="go_recovery"></button></div>
+      </div>
+      <div id="install-image-body">
+        <h2 data-i18n="image_section"></h2>
+        <p class="sub" data-i18n="image_sub"></p>
+        <div id="wiz-device-summary" class="mt12"></div>
+        <div class="stack-fields" id="image-widget">
+          <div class="drop" id="drop">
+            <p id="drop-label" data-i18n="drop"></p>
+            <strong data-i18n="choose_file"></strong>
+            <input id="file" type="file" accept=".bin,application/octet-stream">
+          </div>
+          <progress id="upload-progress" max="100" hidden></progress>
+          <div class="field">
+            <label for="image-local-path" data-i18n="or_local_path"></label>
+            <div class="inline">
+              <input type="text" id="image-local-path" autocomplete="off" spellcheck="false">
+              <button type="button" id="btn-check-local-image" data-i18n="check_path"></button>
+            </div>
+          </div>
+          <div class="field">
+            <label data-i18n="computed"></label>
+            <div class="hash-row">
+              <span class="hash-val empty" id="hash" data-i18n="hash_wait"></span>
+              <span class="badge" id="hash-badge" hidden></span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="trusted" data-i18n="trusted"></label>
+            <input type="text" id="trusted" spellcheck="false" autocomplete="off" maxlength="64">
+          </div>
+          <div id="wiz-verify-mount"></div>
+        </div>
+        <div class="actions-bar">
+          <button type="button" id="btn-img-back" data-i18n="back"></button>
+          <button type="button" class="primary" id="btn-img-next" data-i18n="next_btn"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Install Step 4: Storage Layout -->
+    <div class="card" id="step-install-layout" hidden>
+      <h2 data-i18n="layout_section"></h2>
+      <p class="sub" data-i18n="layout_sub"></p>
+      <div class="radio-cards mt16">
+        <label class="rcard"><input type="radio" name="layout" value="four" checked><span class="rcard-body"><strong data-i18n="four"></strong><small data-i18n="four_desc"></small></span></label>
+        <label class="rcard"><input type="radio" name="layout" value="three"><span class="rcard-body"><strong data-i18n="three"></strong><small data-i18n="three_desc"></small></span></label>
+      </div>
+      <div class="diagram"><div class="dlabel" data-i18n="before"></div><div id="before-bar"></div></div>
+      <div class="diagram"><div class="dlabel" data-i18n="after"></div><div id="after-bar"></div></div>
+      <p class="hint mt10" id="usage-line"></p>
+      <p id="kernel-warning" class="notice" role="alert" hidden></p>
+      <p id="usage-warning" class="notice" hidden></p>
+      <details class="soft" id="size-details">
+        <summary data-i18n="customize_size"></summary>
+        <div class="soft-body">
+          <dl class="fit-sizes" id="fit-size-info">
+            <dt data-i18n="fit_payload"></dt><dd id="fit-payload-size">—</dd>
+            <dt data-i18n="fit_minimum"></dt><dd id="fit-minimum-size">—</dd>
+            <dt data-i18n="fit_recommended"></dt><dd id="fit-recommended-size">—</dd>
+          </dl>
+          <div class="field">
+            <label for="kernel-size" data-i18n="fit_capacity"></label>
+            <input id="kernel-size" type="number" step="0.00390625" inputmode="decimal" aria-describedby="fit-capacity-help kernel-warning">
+            <p class="hint" id="fit-capacity-help" data-i18n="fit_capacity_help"></p>
+          </div>
+          <div class="field">
+            <label for="stock-size" data-i18n="stock_size"></label>
+            <input id="stock-size" type="number" min="32" step="1" value="512">
+          </div>
+        </div>
+      </details>
+      <div class="actions-bar">
+        <button type="button" id="btn-layout-back" data-i18n="back"></button>
+        <button type="button" class="primary" id="btn-layout-next" data-i18n="next_btn"></button>
+      </div>
+    </div>
+
+    <!-- Install Step 5: Backup & Protection (skip forbidden) -->
+    <div class="card" id="step-install-backup" hidden>
+      <h2 data-i18n="backup_section"></h2>
+      <p class="sub" data-i18n="backup_step_sub"></p>
+      <div class="stack-fields">
+        <div class="field">
+          <label for="backup" data-i18n="backup"></label>
+          <div class="inline">
+            <input type="text" id="backup" autocomplete="off">
+            <button type="button" id="browse" data-i18n="browse"></button>
+          </div>
+        </div>
+        <p class="info-note" data-i18n="backup_scope_note"></p>
+        <div class="field mt8">
+          <label data-i18n="options_section"></label>
+          <label class="check-line">
+            <input type="checkbox" id="prevent-updates" checked>
+            <span class="check-body">
+              <span data-i18n="prevent"></span>
+              <small data-i18n="prevent_hint"></small>
+            </span>
+          </label>
+        </div>
+      </div>
+      <div id="wiz-backup-warnings" class="warn-list"></div>
+      <div class="actions-bar">
+        <button type="button" id="btn-backup-back" data-i18n="back"></button>
+        <button type="button" class="primary" id="btn-backup-next" data-i18n="next_btn"></button>
+      </div>
+    </div>
+
+    <!-- Install Step 6: Review & Install -->
+    <div class="card" id="step-install-review" hidden>
+      <h2 data-i18n="review_title"></h2>
+      <p class="sub" data-i18n="review_sub"></p>
+      <dl class="summary-dl" id="wiz-review-summary"></dl>
+      <dl class="impact-list" id="wiz-review-impact"></dl>
+      <div id="wiz-review-warnings" class="warn-list"></div>
+      <div class="actions-bar">
+        <button type="button" id="btn-review-back" data-i18n="back"></button>
+        <button type="button" class="primary" id="btn-start-install" data-i18n="start_install"></button>
+      </div>
+    </div>
+
+    <!-- Recovery Step 3: 3-Group 8-Action Maintenance List -->
+    <div class="card" id="step-recovery-choose" hidden>
+      <h2 data-i18n="rec_title"></h2>
+      <p class="sub" data-i18n="rec_sub"></p>
+      <div id="status-mount"></div>
+      <div id="maint-mount"></div>
+      <div class="actions-bar">
+        <button type="button" id="btn-rec-back" data-i18n="back"></button>
+      </div>
+    </div>
+
+    <!-- Recovery Action Detail View (Single-Screen Overview-First) -->
+    <div class="card" id="step-recovery-action" hidden>
+      <div id="act-mount"></div>
+    </div>
+
+    <!-- Running / Progress Screen -->
+    <div class="card center-state" id="step-running" hidden>
+      <div class="spinner" id="run-spinner"></div>
+      <h2 id="run-title"></h2>
+      <p class="sub" id="run-sub"></p>
+      <p class="notice" id="reconnecting" data-i18n="reconnecting" role="status" aria-live="polite" hidden></p>
+
+      <ul class="checklist" id="setup-checklist" hidden></ul>
+
+      <div id="manual-cmd-box" class="mt18 left" hidden>
+        <p class="hint mb6" data-i18n="paste_cmd"></p>
+        <textarea id="bootstrap" readonly rows="4" spellcheck="false"></textarea>
+        <div class="btn-row mt10">
+          <button type="button" class="primary" id="copy" data-i18n="copy"></button>
+        </div>
+      </div>
+
+      <p class="hint mt12" id="progress-label"></p>
+      <div class="btn-row center-row mt16" id="run-cancel-wrap" hidden>
+        <button type="button" id="btn-cancel-wait" data-i18n="cancel_wait"></button>
+      </div>
+    </div>
+
+    <!-- Done Screen -->
+    <div class="card center-state" id="step-done" hidden>
+      <div class="done-icon" aria-hidden="true">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </div>
+      <h2 id="done-title"></h2>
+      <p class="sub" id="done-sub"></p>
+      <div id="done-extra" class="left mt16"></div>
+      <div class="btn-row center-row mt24">
+        <button type="button" id="btn-done-reinspect" data-i18n="rec_done_reinspect" hidden></button>
+        <button type="button" id="btn-done-actions" data-i18n="back_to_actions" hidden></button>
+        <button type="button" class="primary" id="btn-done-home" data-i18n="return_home"></button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Confirmation Modal (First-Time Wizard Final Step) -->
+<dialog id="confirm" class="modal" aria-labelledby="confirm-title">
+  <h2 id="confirm-title" data-i18n="confirm_title"></h2>
+  <p id="confirm-sub" class="modal-sub" data-i18n="confirm_sub"></p>
+  <dl class="impact-list" id="confirm-impact"></dl>
+  <div id="confirm-warnings" class="warn-list"></div>
+  <details class="tech-details" id="confirm-tech-wrap">
+    <summary data-i18n="tech_summary"></summary>
+    <div class="tech-mono" id="confirm-tech"></div>
+  </details>
+  <p id="confirm-power" class="notice" data-i18n="power_warn"></p>
+  <label class="check-line mt14">
+    <input id="confirm-check" type="checkbox">
+    <span data-i18n="confirm_ack"></span>
+  </label>
+  <div class="actions">
+    <button type="button" id="confirm-cancel" data-i18n="cancel"></button>
+    <button type="button" id="confirm-run" class="danger solid" disabled></button>
+  </div>
+</dialog>
+
+<!-- Folder Picker Modal (Fallback when native picker is unavailable) -->
+<dialog id="folders" class="modal" aria-labelledby="folder-title">
+  <h2 id="folder-title" data-i18n="folder_title"></h2>
+  <p id="folder-help" class="modal-sub"></p>
+  <select id="folder-root" class="mt12"></select>
+  <p id="folder-path" class="folder-path"></p>
+  <p id="folder-error" class="field-error" hidden></p>
+  <button type="button" id="folder-up" class="mt8" data-i18n="up"></button>
+  <div id="folder-list" class="folder-list"></div>
+  <div class="actions">
+    <button type="button" id="folder-cancel" data-i18n="cancel"></button>
+    <button type="button" id="folder-use" class="primary" data-i18n="select_folder"></button>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+<script src="/assets/ui.js" defer></script>
