@@ -100,3 +100,16 @@ ssize_t pwrite(int fd, const void *data, size_t size, off_t offset)
 	record_write(fd, offset, size);
 	return next(fd, data, size, offset);
 }
+
+/* Fail the first sync of the staged directory, then allow cleanup. */
+int syncfs(int fd)
+{
+	static int failed;
+	if (!failed && getenv("AIR6_STAGE_SYNC_FAIL")) {
+		failed = 1;
+		errno = EIO;
+		return -1;
+	}
+	int (*next)(int) = dlsym(RTLD_NEXT, "syncfs");
+	return next(fd);
+}

@@ -200,6 +200,8 @@ def kit_files(kit):
     """Read a small kit directory or tar without extracting host symlinks."""
     kit = Path(kit)
     files = {}
+    if kit.is_symlink():
+        raise ValueError('unexpected kit symlink')
     if kit.is_dir():
         for path in kit.rglob('*'):
             name = path.relative_to(kit).as_posix()
@@ -216,12 +218,16 @@ def kit_files(kit):
         regular(kit)
         if kit.stat().st_size > 2 * MIB:
             raise ValueError('oversized kit archive')
+        seen = set()
         with tarfile.open(kit, 'r:') as archive:
             for member in archive:
                 name = member.name.removeprefix('./').rstrip('/')
-                if not name or name.startswith('/') or '..' in name.split('/') or name in files:
+                if not name or name.startswith('/') or '..' in name.split('/') or name in seen or member.uid or member.gid:
                     raise ValueError('unsafe or duplicate kit member')
+                seen.add(name)
                 if member.isdir():
+                    if name not in ('etc', 'etc/init.d', 'etc/rc.d', 'usr', 'usr/libexec', 'usr/libexec/air6-boot'):
+                        raise ValueError('unexpected kit directory')
                     continue
                 if member.issym():
                     files[name] = (None, member.linkname, member.mode)
@@ -233,9 +239,15 @@ def kit_files(kit):
 
 
 def validate_kit(kit):
-    files = kit_files(kit)
+    return validate_files(kit_files(kit))
+
+
+def validate_files(files, previous=False):
     base = 'usr/libexec/air6-boot/'
-    manifest = files[base + 'SHA256SUMS'][0].decode('ascii')
+    sums = files.get(base + 'SHA256SUMS')
+    if not sums or not sums[0]:
+        raise ValueError('missing loader manifest')
+    manifest = sums[0].decode('ascii')
     entries = {}
     for line in manifest.splitlines():
         match = re.fullmatch(r'([0-9a-f]{64})  \./([A-Za-z0-9_.-]+)', line)
@@ -245,6 +257,9 @@ def validate_kit(kit):
     required = {'air6-fit', 'air6-stock-s00', 'prepare-air6-board',
                 'kexec', 'redir.so', 'partx', 'kexec_mod.ko', 'kexec_mod_arm64.ko',
                 'air6_watchdog.ko', 'air6_mdma_footprint.ko', 'air6_power_retire.ko'}
+    if previous:
+        required.remove('air6_power_retire.ko')
+        required.update(('air6_b01_retire.ko', 'air6-fdt-reserve'))
     if entries.keys() != required:
         raise ValueError('unexpected or missing release kit files')
     expected = {base + n for n in entries} | {base + 'SHA256SUMS', 'usr/libexec/air6-autoboot',
@@ -351,8 +366,9 @@ def runtime_kit(runtime, kit=None):
     archive = Path(runtime) / 'kit.tar'
     if runtime_manifest(runtime).get('kit.tar') != digest(archive):
         raise ValueError('RAM kit archive digest differs')
-    validate_kit(archive)
-    if kit is not None and kit_files(kit) != kit_files(archive):
+    files = kit_files(archive)
+    validate_files(files)
+    if kit is not None and kit_files(kit) != files:
         raise ValueError('Use the loader kit supplied with this installer')
     return archive
 

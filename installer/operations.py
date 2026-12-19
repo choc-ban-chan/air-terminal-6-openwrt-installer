@@ -7,11 +7,13 @@ from pathlib import Path
 
 import backup
 import device
+import loader_update
 from images import digest
 from fit import kernel_sectors
 
 # Fields describe possible writes. Device checks are repeated on the live session.
 WRITES = {
+    'loader-update': ['p39 overlay: upper/usr/libexec/air6-boot'],
     'inspect': [], 'backup': [],
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
@@ -28,6 +30,8 @@ def plan(action, params):
         changes.append('p46')
     if params.get('prevent_updates'):
         changes.extend(WRITES['fota'])
+    if action == 'loader-update' and params.get('dry_run'):
+        changes = []
     if action == 'fota' and params['mode'] == 'status':
         changes = []
     return {'action': action, 'changes': changes, 'confirmation_required': bool(changes),
@@ -47,6 +51,16 @@ def normalized(action, params):
     if not isinstance(action, str) or action not in WRITES or not isinstance(params, dict):
         raise ValueError('Unknown operation')
     allowed = {'listen', 'advertise', 'port', 'backup', 'image', 'sha256', 'p43_sectors', 'p45_sectors', 'p44_sectors', 'mode', 'slot', 'wizard', 'uart', 'prevent_updates', 'skip_backup'}
+    if action == 'loader-update':
+        allowed = {'listen', 'advertise', 'port', 'uart', 'backup', 'dry_run',
+                   'current_sha256', 'target_sha256', 'restore_kit'}
+        if type(params.get('dry_run', False)) is not bool:
+            raise ValueError('Invalid preview option')
+        for key in ('current_sha256', 'target_sha256'):
+            if not params.get('dry_run') and not re.fullmatch('[0-9a-f]{64}', str(params.get(key, ''))):
+                raise ValueError('Preview both loader versions before applying')
+        if not params.get('dry_run') and not str(params.get('backup', '')).strip():
+            raise ValueError('Choose a new loader backup folder')
     if set(params) - allowed:
         raise ValueError('Unknown operation option')
     values = dict(params)
@@ -67,7 +81,7 @@ def normalized(action, params):
     port = values.setdefault('port', 0)
     if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
         raise ValueError('The transfer port must be 0 (automatic) or 1024–65535')
-    for key in ('backup', 'image', 'sha256', 'mode', 'slot'):
+    for key in ('backup', 'image', 'sha256', 'mode', 'slot', 'restore_kit'):
         value = values.get(key, '')
         if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
             raise ValueError('Invalid ' + key)
@@ -102,7 +116,7 @@ class Operation:
         self.runtime, self.work = Path(runtime), work
         self.backup = Path(params['backup']).expanduser().absolute() if 'backup' in params else None
         self.sizes = tuple(params.get(k) for k in ('p43_sectors', 'p45_sectors', 'p44_sectors'))
-        if action in ('backup', 'setup'):
+        if action in ('backup', 'setup') or (action == 'loader-update' and not params.get('dry_run')):
             if os.path.lexists(self.backup):
                 raise ValueError('The backup folder already exists. Choose a new folder.')
             if self.backup.parent == Path.home() / 'air6-backups':
@@ -113,6 +127,8 @@ class Operation:
         for name in ('air6-device-agent', 'e2fsck', 'resize2fs', 'mke2fs'):
             if digest(self.runtime / name) != rows[name]:
                 raise ValueError('RAM runtime digest differs: ' + name)
+        if action == 'loader-update':
+            self.target = loader_update.prepare(self.runtime, params, work)
         if action in ('install', 'rollback'):
             self.saved = device.checked_device_backup(self.backup, work if action == 'rollback' else None)
             if self.saved[0]['kind'] != backup.STOCK:
@@ -150,6 +166,8 @@ class Operation:
         action, p = self.action, self.params
         if destructive(action, p) and not confirmed:
             raise PermissionError('Confirm the operation before writing')
+        if action == 'loader-update':
+            return loader_update.run(session, self)
         if action == 'inspect':
             state = device.device_inspect(session, self.runtime, require_slot_b=False, verify_hashes=False)
             return {'inspection': state, 'fota': device.device_fota(session)}

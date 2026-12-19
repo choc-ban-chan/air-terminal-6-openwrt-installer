@@ -31,7 +31,7 @@ def main():
     p.add_argument('--sha256', required=True)
     p.add_argument('--p43-sectors', required=True, type=int)
     p.add_argument('--p44-sectors', type=int, help='kernel capacity in aligned 512-byte sectors; default uses FIT recommendation')
-    for action in ('device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
+    for action in ('device-loader-update', 'device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
                    'device-reflash', 'device-boot-slot', 'device-format-data', 'device-fota'):
         p = sub.add_parser(action)
         p.add_argument('--yes', action='store_true', help='confirm the specified changes')
@@ -46,6 +46,12 @@ def main():
         if action in ('device-setup', 'device-install', 'device-reflash'):
             p.add_argument('--sysupgrade', required=True, type=Path)
             p.add_argument('--sha256', required=True)
+        if action == 'device-loader-update':
+            p.add_argument('--dry-run', action='store_true', help='inspect the live loader without writing')
+            p.add_argument('--backup', type=Path, help='new directory to hold the previous kit')
+            p.add_argument('--current-sha256', help='installed kit digest from preview')
+            p.add_argument('--target-sha256', help='target kit digest from preview')
+            p.add_argument('--restore-kit', type=Path, help='previously saved release kit.tar')
         if action == 'device-setup':
             p.add_argument('--prevent-updates', action='store_true')
         if action in ('device-setup', 'device-install'):

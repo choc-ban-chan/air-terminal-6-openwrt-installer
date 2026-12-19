@@ -104,6 +104,8 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
                 env = dict(os.environ, LD_PRELOAD=str(args.device_fixture.resolve()),
                            AIR6_FIXTURE_ROOT=str(fixture), AIR6_FIXTURE_DISK=loop,
                            AIR6_FIXTURE_EVENTS=str(work / 'device-writes'))
+                if getattr(args, 'stage_sync_fail', False):
+                    env['AIR6_STAGE_SYNC_FAIL'] = '1'
                 if getattr(args, 'fota_write_fail', False):
                     env['AIR6_FOTA_WRITE_FAIL'] = '1'
                 agent = subprocess.Popen(['/bin/sh', '-c', bootstrap], env=env,
@@ -391,7 +393,7 @@ def main(args):
                     verify = subprocess.run([sys.executable, str(ROOT / 'tests/device-host-fixture.py'),
                                              str(ROOT / 'installer/air6-install.py'), 'device-verify', str(backup), '--json'],
                                             check=True, capture_output=True)
-                    assert json.loads(verify.stdout)['verified']
+                    assert json.loads(verify.stdout)['result']['verified']
                     print('PASS 46 gzip files, stock manifest, distinct boot areas and CLI verification', flush=True)
                 return ''
             if action == 'install':

@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
@@ -575,7 +576,7 @@ static bool kit_digest(const char *root, const char *name, bool executable, char
 	char path[1024];
 	struct stat st;
 	if (snprintf(path, sizeof(path), "%s/%s", root, name) >= (int)sizeof(path) ||
-	    lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1 ||
+	    lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_uid || st.st_gid || st.st_nlink != 1 ||
 	    st.st_size <= 0 || st.st_size > 2 * CHUNK || (st.st_mode & 07022) ||
 	    !(st.st_mode & S_IRUSR) || (executable && !(st.st_mode & S_IXUSR))) return false;
 	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -593,15 +594,20 @@ static bool same_file(const char *root, const char *name, bool executable)
 	if (!strcmp(root, "kit")) return true;
 	return kit_digest(root, name, executable, actual, &got) && want == got && !strcmp(expected, actual);
 }
-static bool same_loader(const char *root, bool active)
+static bool loader_dirs(const char *root)
 {
 	const char *dirs[] = {"", "/etc", "/etc/rc.d", "/etc/init.d", "/usr", "/usr/libexec", "/usr/libexec/air6-boot"};
 	for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
 		char path[1024]; struct stat st;
 		snprintf(path, sizeof(path), "%s%s", root, dirs[i]);
-		if (lstat(path, &st) || !S_ISDIR(st.st_mode)) return false;
+		if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid || st.st_gid || (st.st_mode & 0022)) return false;
 	}
-	if ((active && !hook_matches(root)) ||
+	return true;
+}
+
+static bool same_loader(const char *root, bool active)
+{
+	if (!loader_dirs(root) || (active && !hook_matches(root)) ||
 	    !same_file(root, "etc/init.d/air6-openwrt", true) ||
 	    !same_file(root, "usr/libexec/air6-autoboot", true) ||
 	    !same_file(root, BOOT_DIR "air6-stock-s00", true)) return false;
@@ -869,7 +875,7 @@ static unsigned int fota_part(const char *slot)
 	if (!strcmp(slot, "b")) return 39;
 	fail("invalid FOTA slot"); return 0;
 }
-static void tree_hash(const char *path, const char *relative, struct hash *hash, unsigned int depth)
+static void tree_hash(const char *path, const char *relative, struct hash *hash, unsigned int depth, const char *exclude)
 {
 	if (depth > 64) fail("overlay directory nesting too deep");
 	struct dirent **entries; int count = scandir(path, &entries, NULL, alphasort);
@@ -880,11 +886,11 @@ static void tree_hash(const char *path, const char *relative, struct hash *hash,
 		char child[2048], rel[2048]; struct stat st;
 		if (snprintf(child, sizeof(child), "%s/%s", path, name) >= (int)sizeof(child) ||
 		    snprintf(rel, sizeof(rel), "%s/%s", relative, name) >= (int)sizeof(rel) || lstat(child, &st)) fail("overlay tree stat failed");
-		if (!strcmp(rel, "/upper/etc/config/fota")) { free(entries[i]); continue; }
+		if (!strcmp(rel, exclude)) { free(entries[i]); continue; }
 		hash_update(hash, rel, strlen(rel) + 1);
 		hash_update(hash, &st.st_mode, sizeof(st.st_mode));
 		hash_update(hash, &st.st_uid, sizeof(st.st_uid)); hash_update(hash, &st.st_gid, sizeof(st.st_gid));
-		if (S_ISDIR(st.st_mode)) tree_hash(child, rel, hash, depth + 1);
+		if (S_ISDIR(st.st_mode)) tree_hash(child, rel, hash, depth + 1, exclude);
 		else if (S_ISREG(st.st_mode)) {
 			int fd = open(child, O_RDONLY | O_NOFOLLOW | O_CLOEXEC); char digest[65];
 			if (fd < 0) fail("overlay file read failed");
@@ -914,11 +920,11 @@ static int fota_file(bool writable)
 		fail("saved FOTA configuration unavailable or unsafe");
 	return file;
 }
-static void fota_mount(int loop, bool writable)
+static void mount_view(int loop, bool writable)
 {
 	char name[64]; loop_name(loop, name);
 	if (mount(name, view, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_NOATIME | (writable ? 0 : MS_RDONLY),
-		writable ? "" : "noload")) fail("FOTA overlay mount failed");
+		writable ? "" : "noload")) fail("overlay mount failed");
 	view_mounted = true;
 }
 static void clean_view(void)
@@ -926,11 +932,152 @@ static void clean_view(void)
 	if (umount(view)) fail("overlay clean unmount failed");
 	view_mounted = false;
 }
-static void other_files(char digest[65])
+static void tree_digest(const char *path, const char *exclude, char digest[65])
 {
 	struct hash tree = hash_initial();
-	tree_hash(view, "", &tree, 0);
+	tree_hash(path, "", &tree, 0, exclude);
 	hex_digest(&tree, digest);
+}
+
+#define ACTIVE "/upper/usr/libexec/air6-boot"
+#define TEMPORARY "/upper/usr/libexec/.air6-update"
+
+/* Refuse links, nested directories and unexpected metadata before copying
+ * anything. The host also checks the complete canonical kit against a release. */
+static int runtime_count(const char *path)
+{
+	struct stat st;
+	if (lstat(path, &st) || !S_ISDIR(st.st_mode) || st.st_uid || st.st_gid ||
+	    (st.st_mode & 07777) != 0755) return -1;
+	DIR *dir = opendir(path);
+	if (!dir) return -1;
+	int count = 0;
+	off_t bytes = 0;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (!entry) { if (errno) count = -1; break; }
+		const char *name = entry->d_name;
+		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+		if (fstatat(dirfd(dir), name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode) ||
+		    st.st_uid || st.st_gid || st.st_nlink != 1 || st.st_size <= 0 ||
+		    st.st_size > 2 * CHUNK || (bytes += st.st_size) > 2 * CHUNK ||
+		    ((st.st_mode & 07777) != 0755 && (st.st_mode & 07777) != 0644) || ++count > 32) {
+			count = -1;
+			break;
+		}
+	}
+	closedir(dir);
+	return count;
+}
+
+static void loader_snapshot(char hash[65])
+{
+	char root[640], active[700], link[700], temporary[700];
+	struct stat st;
+	snprintf(root, sizeof(root), "%s/upper", view);
+	snprintf(active, sizeof(active), "%s" ACTIVE, view);
+	snprintf(temporary, sizeof(temporary), "%s" TEMPORARY, view);
+	snprintf(link, sizeof(link), "%s/" INIT_LINK, root);
+	if (!loader_dirs(root) || !hook_matches(root) || lstat(link, &st) || st.st_uid || st.st_gid ||
+	    !same_file(root, "etc/init.d/air6-openwrt", true) ||
+	    !same_file(root, "usr/libexec/air6-autoboot", true) ||
+	    runtime_count(active) <= 0 || !lstat(temporary, &st) || errno != ENOENT)
+		fail("unsafe loader, changed launcher or unfinished update");
+	tree_digest(active, "", hash);
+}
+
+static char exported[65];
+
+static void export_loader(const char *id)
+{
+	int loop = overlay_loop(39, false);
+	mount_view(loop, false);
+	loader_snapshot(exported);
+	char root[640];
+	snprintf(root, sizeof(root), "%s/upper", view);
+	char *pack[] = {"/bin/tar", "-cf", "current.tar", "-C", root, "etc/init.d/air6-openwrt",
+		INIT_LINK, "usr/libexec/air6-autoboot", BOOT_DIR, NULL};
+	if (run(pack)) fail("cannot export installed loader");
+	clean_view();
+	close(loop);
+	overlay_fd = -1;
+	int fd = open("current.tar", O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	struct stat st;
+	if (fd < 0 || fstat(fd, &st) || st.st_size <= 0 || st.st_size > 2 * CHUNK)
+		fail("invalid loader export");
+	result(id, "ok", fd, 0, (uint64_t)st.st_size, NULL);
+	close(fd);
+}
+
+static bool staged_runtime(const char *path)
+{
+	int count = runtime_count("kit/" BOOT_DIR);
+	if (count <= 0 || count != runtime_count(path)) return false;
+	DIR *dir = opendir("kit/" BOOT_DIR);
+	if (!dir) return false;
+	struct dirent *entry;
+	while ((entry = readdir(dir))) {
+		const char *name = entry->d_name;
+		if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+		char want[65], got[65];
+		mode_t a, b;
+		if (!kit_digest("kit/" BOOT_DIR, name, false, want, &a) ||
+		    !kit_digest(path, name, false, got, &b) || a != b || strcmp(want, got)) break;
+		count--;
+	}
+	closedir(dir);
+	return count == 0;
+}
+
+static void update_loader(char answer[1024])
+{
+	if (!authorized || !*exported) fail("export loader before updating");
+	int loop = overlay_loop(39, true);
+	uint64_t prefix = prefix_offset(loop), size;
+	int disk = device(39, O_RDONLY, &size);
+	char name[64], before[65], others[65], actual[65], active[700], temp[700], root[640];
+	loop_name(loop, name);
+	snprintf(root, sizeof(root), "%s/upper", view);
+	snprintf(active, sizeof(active), "%s" ACTIVE, view);
+	snprintf(temp, sizeof(temp), "%s" TEMPORARY, view);
+	char *check[] = {"./e2fsck", "-fn", name, NULL};
+	if (run(check)) fail("loader update requires a clean overlay");
+	extent_hash(disk, 0, prefix, before);
+	mount_view(loop, false);
+	tree_digest(view, ACTIVE, others);
+	clean_view();
+	mount_view(loop, true);
+	loader_snapshot(actual);
+	if (strcmp(actual, exported)) fail("loader changed since export");
+	int fd = open(view, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	char *copy[] = {"/bin/cp", "-a", "kit/usr/libexec/air6-boot", temp, NULL};
+	char *remove[] = {"/bin/rm", "-rf", temp, NULL};
+	if (fd < 0) fail("cannot open loader filesystem");
+	/* One ext4 exchange keeps the launcher pointed at a complete directory.
+	 * Never fall back to replacing live binaries one at a time. */
+	if (run(copy) || syncfs(fd) || !staged_runtime(temp) ||
+	    syscall(SYS_renameat2, AT_FDCWD, active, AT_FDCWD, temp, RENAME_EXCHANGE)) {
+		if (run(remove) || syncfs(fd)) fail("loader staging cleanup failed");
+		fail("loader staging or exchange failed; original retained");
+	}
+	if (syncfs(fd) || !same_loader(root, true)) fail("loader exchanged; check both directories");
+	tree_digest(temp, "", actual);
+	if (strcmp(actual, exported) || run(remove) || syncfs(fd)) fail("loader exchanged; check old files");
+	close(fd);
+	clean_view();
+	if (run(check)) fail("loader filesystem readback failed");
+	mount_view(loop, false);
+	if (!same_loader(root, true) || !staged_runtime(active)) fail("loader readback failed");
+	tree_digest(view, ACTIVE, actual);
+	if (strcmp(actual, others)) fail("unrelated overlay files changed");
+	clean_view();
+	extent_hash(disk, 0, prefix, actual);
+	close(disk);
+	close(loop);
+	overlay_fd = -1;
+	if (strcmp(before, actual)) fail("loader update changed prefix");
+	strcpy(answer, "verified");
 }
 
 static size_t read_config(int file, unsigned char content[65536], char digest[65])
@@ -982,7 +1129,7 @@ static void fota(const char *id, const char *op, char **fields, char answer[1024
 	uint64_t start, sectors; char label[73];
 	if (!gpt_entry(part, &start, &sectors, label) || strcmp(label, part == 26 ? "rootfs_a" : "rootfs_b")) fail("FOTA partition identity differs");
 	int loop = overlay_loop(part, edit); uint64_t prefix = prefix_offset(loop), size;
-	fota_mount(loop, false);
+	mount_view(loop, false);
 	int file = fota_file(false);
 	unsigned char content[65536];
 	char config[65], others[65], prefix_hash[65] = "";
@@ -991,7 +1138,7 @@ static void fota(const char *id, const char *op, char **fields, char answer[1024
 	if (!strcmp(op, "fota-read")) {
 		result(id, "ok", -1, 0, length, (const char *)content);
 	} else {
-		other_files(others);
+		tree_digest(view, "/upper/etc/config/fota", others);
 		if (edit) {
 			uint64_t at = number(fields[3]);
 			const char *value = fields[5];
@@ -1004,7 +1151,7 @@ static void fota(const char *id, const char *op, char **fields, char answer[1024
 			    (strcmp(fields[7], "-") && strcmp(fields[7], others)))
 				fail("FOTA backup preimage differs");
 			clean_view();
-			fota_mount(loop, true);
+			mount_view(loop, true);
 			file = fota_file(true);
 			char current[65];
 			if (read_config(file, content, current) != length || strcmp(current, config))
@@ -1017,12 +1164,12 @@ static void fota(const char *id, const char *op, char **fields, char answer[1024
 				fail("FOTA write or sync failed");
 			close(file);
 			clean_view();
-			fota_mount(loop, false);
+			mount_view(loop, false);
 			file = fota_file(false);
 			if (read_config(file, content, current) != length || strcmp(config, current))
 				fail("FOTA final ro readback failed");
 			close(file);
-			other_files(current);
+			tree_digest(view, "/upper/etc/config/fota", current);
 			if (strcmp(others, current)) fail("FOTA changed unrelated files");
 			extent_hash(disk, 0, prefix, current);
 			close(disk);
@@ -1124,6 +1271,16 @@ int main(int argc, char **argv)
 				if (run(extract)) fail("kit extraction failed");
 				if (!same_loader("kit", true)) fail("invalid extracted loader kit");
 			}
+		} else if ((!strcmp(op, "loader-export") || !strcmp(op, "loader-update")) && count == 2) {
+			if (identity.slot != 'b' || strcmp(identity.stock, "1.01.46") ||
+			    strcmp(identity.kernel, "5.4.238") || !same_loader("kit", true))
+				fail("requires matching kit and qualified stock B");
+			if (!strcmp(op, "loader-export")) {
+				export_loader(id);
+				current_id = NULL;
+				continue;
+			}
+			update_loader(answer);
 		} else if (!strcmp(op, "invalidate-kernel") && count == 2) {
             invalidate_kernel();
         } else if (!strcmp(op, "write") && count == 7) {
