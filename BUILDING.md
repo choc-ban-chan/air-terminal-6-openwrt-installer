@@ -128,7 +128,7 @@ Each slot tracks three fields: `priority`, `retry`, and `success`.
    - Successful stock B startup clears the counter. Repeated power cycles may not increment it.
 
 3. **Stock Slot B failure (A/B hardware fallback)**  
-   - Because Slot A and the stock bootloaders are never modified, if Slot B itself ever fails to boot, LK's native A/B fallback switches to **Slot A**.
+   - The installer retains the signed Slot A image and bootloaders. Recovery from a failed Slot B boot depends on LK and a working Slot A.
 
 4. **Maintenance shell & reflash re-arming**  
    - Warm entry into the stock early shell (`init=/bin/sh`) can also consume a retry without clearing it.
@@ -146,7 +146,7 @@ Each slot tracks three fields: `priority`, `retry`, and `success`.
 
 ### GPT Split (`p43` Window)
 
-Stock eMMC `p43` (`user_data`) occupies LBA `[1464384, 7667648)` (~3.03 GiB).
+Stock eMMC `p43` (`user_data`) occupies LBA `[1464384, 7667648)` (~2.96 GiB).
 The installer applies a deterministic 6-sector GPT update (backup table + header written and CRC-verified before primary table + header):
 
 - **4-partition (default)**: `p43` `user_data` (512 MiB, adjustable), `p44` `openwrt_kernel` (recommended 64 MiB, adjustable), `p45` `openwrt_rootfs` (512 MiB), `p46` `openwrt_data` (~1.9 GiB, ext4).
@@ -154,7 +154,14 @@ The installer applies a deterministic 6-sector GPT update (backup table + header
 
 Because `p39` is mounted read-only at `/`, a full `BLKRRPART` rescan can return `EBUSY`; `agent.c` falls back to selective `BLKPG` ioctls to resize `p43` and add `p44`–`p46` without disturbing `p1`–`p42`.
 
-### Device Operations (`installer/device.py`)
+### Device Operations
+
+The Web and CLI adapters use `installer/operations.py` for preflight, write
+scope and execution. Device transactions live in `device.py`, archive checks
+in `backup.py` and loader maintenance in `loader_update.py`. The RAM agent
+returns an HTTP/1.0 body with Content-Length equal to the payload length
+plus 64 lowercase SHA-256 hex bytes. Only the payload goes into gzip.
+The host checks exact read lengths and compares the digest before success.
 
 The agent reports the active stock slot, firmware version and kernel release.
 Setup and reflash require Slot B 1.01.46 on Linux 5.4.238. Before modifying
@@ -171,13 +178,15 @@ on a read-only view of the Slot B overlay before authorizing writes.
 Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 
 - **`device_inspect`**: Reads GPT, `misc` BCAB, `p39` overlay state, and `p43` usage (`resize2fs -f -P`).
-- **`device_backup`**: Streams `gpt-front.bin`, `gpt-back.bin`, `p39.bin`, and `p43.bin` with dual-side SHA-256 verification and records `p1`–`p42` hashes plus Slot A's `p26_fota` probe in `device-backup.json`.
+- **`device_backup`** saves the primary and backup GPT windows, both eMMC boot areas and p1–43 except p2 (expdb, hash only). The 46 gzip images include both stock slots and user data. The installer reads each compressed file back, writes `manifest.json` with sizes and raw, stored and immutable prefix SHA-256 values, then publishes `SHA256SUMS`. Keep these private. The checksums detect damage and mixed files. They cannot authenticate an untrusted backup.
+- **`device-setup`** saves a fresh stock backup before any FOTA edit, checks protected regions and hashes all of p43 again before shrinking it. Installed snapshots cannot substitute for this backup.
+- **`device-loader-update`** exports and checks the installed kit against the supported releases. A confirmed change saves the prior kit to a new host directory, stages the runtime beside the original and exchanges the directories on ext4 with `renameat2(RENAME_EXCHANGE)`. It checks the result read-only, including the launcher, service link, prefix and unrelated overlay files. If interrupted, keep the backup and inspect both directories before attempting recovery. There is no automatic rollback.
 - **`device_install`**: Runs `e2fsck`, shrinks `p43` with `resize2fs -f`, applies the 6-sector GPT split, writes and readback-verifies the FIT in `p44` and rootfs in `p45`, formats `p46` (if 4-partition), and installs `kit.tar` into `p39`'s writable overlay without modifying its SquashFS prefix.
 - **`device_reflash`**: Writes and readback-verifies `p44` and `p45`, zeroes up to 1 MiB past the SquashFS end to reset the OpenWrt overlay, and rearms Slot B after verification. Stock firmware and `p46` are untouched.
 - **`device_format_data`**: Reformats `p46` with `mke2fs` and verifies GPT is unchanged.
 - **`device_boot_slot`**: Updates only the `priority` and `retry` bytes in `p1` (`misc`) offset `2048` and verifies readback.
 - **`device_fota`**: Mounts `p26` and `p39` overlays and toggles only the single `option enabled '0'|'1'` byte in `/upper/etc/config/fota`.
-- **`device_rollback`**: Verifies backup integrity and protected partitions, restores only `p39`'s writable ext4 tail, reverses the 6-sector GPT split, restores `p43`, and runs `e2fsck -fn`. Stock-writable NV/config partitions (`p1`, `p3`–`p6`, `p9`–`p10`) are preserved as-is.
+- **`device_rollback`**: Verifies the version 1 pre-install backup and protected partitions. If the only logical Slot A change is the FOTA flag, it restores that byte. It restores `p39`'s writable ext4 tail, reverses the 6-sector GPT split, restores `p43`, and runs `e2fsck -fn`. Stock-writable NV/config partitions (`p1`, `p3`–`p6`, `p9`–`p10`) are preserved as-is.
 
 ---
 
@@ -258,6 +267,7 @@ python3 tests/test-phy-profile.py -v
 python3 tests/test-autoboot.py -v
 python3 tests/test-device-bootargs.py
 python3 tests/test-device.py -v
+python3 tests/test-backup.py -v
 python3 tests/test-web-ui.py -v
 python3 tests/test-web-serial.py -v
 python3 tests/test-fota-parser.py
@@ -310,6 +320,9 @@ sudo unshare --mount --propagation private python3 tests/test-device-flow.py \
     --layout four --kit kit --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256 \
     --fixture /test/stock-fixture.so --device-fixture /test/device-fixture.so \
     --runtime installer-runtime/bin --p44-sectors 65536
+# Supply the previous reviewed kit separately (see PREVIOUS in installer/loader_update.py).
+sudo unshare --mount --propagation private python3 tests/test-loader-update.py \
+    --runtime installer-runtime/bin --device-fixture /test/device-fixture.so --previous /test/previous/kit.tar
 sudo unshare --mount --propagation private python3 tests/test-device-stream.py \
     --agent installer-runtime/bin/air6-device-agent --fixture /test/device-fixture.so
 sudo unshare --mount --propagation private python3 tests/test-web-device-flow.py \

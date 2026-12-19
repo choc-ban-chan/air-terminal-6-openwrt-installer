@@ -22,7 +22,7 @@
 ## 準備するもの
 
 - **SoftBank Air ターミナル 6**  
-  初回導入と再インストールには純正 Slot B の `1.01.46`、Linux `5.4.238` が必要です。Slot A からも状態確認や復旧ができます。
+  初回導入と再インストールには純正 Slot B の `1.01.46`、Linux `5.4.238` が必要です。Slot A からの完全復旧には未対応です。
 - **パソコン（macOS / Windows / Linux）**  
   Python 3.9 以降とブラウザ。Python の標準ライブラリのみで動作するため、追加パッケージや管理者権限は不要です。
 - **USB-TTL シリアル変換アダプター**（CP2104 等）  
@@ -40,7 +40,7 @@
 
 純正 Wi-Fi 使用後の再起動時に行う[無線チップの初期化](BUILDING.md#hardware-handoff)は同梱のローダーで行います。v1.0.1 にはこの処理がありません。
 
-再インストールには、導入済みのローダー一式と同梱キットの一致が必要です。一致しない場合は現状を維持してください。ローダーを入れ替えるには、必要な OpenWrt のデータを退避し、その端末の検証済みバックアップから純正環境を復元した後、対応イメージで新規導入します。
+再インストールには同梱キットとの一致が必要です。対応する既知の版だけ、CLI でローダーを単独更新できます。未知の版や破損を検出したら作業を止めてください。
 
 ---
 
@@ -78,8 +78,8 @@
    必要に応じて OpenWrt カーネル（FIT）領域の容量も調整できます。
    純正ファームウェアの診断ログ等で 512 MiB を超えている場合は、案内に従って純正ファームウェア設定・ログの容量を増やしてください。
 5. **バックアップ**  
-   純正ファームウェアのバックアップ保存先（約 3 GiB）を選び、**純正ファームウェアの自動更新を防止する（推奨）** をオンのままにします。  
-   *（すでにこの端末の純正ファームウェアのバックアップを持っている場合は、警告を確認のうえ **バックアップをスキップする** も選べます。）*
+   新しい保存先を指定してください。自動更新の設定を変更する前に純正環境を必ず保存します。圧縮率は端末ごとに異なるため、保存と復元用の一時領域にそれぞれ 4 GiB 以上の空きを推奨します。個体固有情報を含むので共有しないでください。
+
 6. **実行**  
    内容を確認してインストールを開始します。
    完了画面が出るまで電源とケーブルは抜かないでください。
@@ -182,29 +182,26 @@ CLI 版（`installer/air6-install.py`）は UART 操作や電源入れ直しを�
 python3 installer/air6-install.py device-inspect \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# 2. 純正ファームウェアの自動更新をブロック（バックアップ前に実行推奨）
-python3 installer/air6-install.py device-fota --mode disable \
-    --listen <HOST_IP> --runtime installer-runtime/bin
-
-# 3. 純正ファームウェアをバックアップ（未作成のフォルダーを指定）
-python3 installer/air6-install.py device-backup ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin
-
-# 4. OpenWrt をインストール（標準 4 分割。EXPECTED_SHA256 を置き換え）
-python3 installer/air6-install.py device-install ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin --kit installer-runtime/bin/kit.tar \
+# 2. バックアップ、更新防止、導入、Slot B 選択
+python3 installer/air6-install.py device-setup ./air6-stock-backup --prevent-updates \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
-
-# 5. 次回起動先を Slot B に設定
-python3 installer/air6-install.py device-boot-slot --slot b \
-    --listen <HOST_IP> --runtime installer-runtime/bin
 ```
 
 *（3 分割にする場合は `--p43-sectors 1048576` を指定し `--p45-sectors` を省略します。容量は 512 バイトセクター単位・8 の倍数で指定します。）*
 
 ### 保守コマンド
 
+書き込み範囲を確認してから YES と入力します。`--plan` は PC 側の事前確認のみです。ローダーを戻す場合、確認と更新の両方で `--restore-kit ./saved-loader/kit.tar` を指定し、新しい退避先を選んでください。更新で使う 2 つのハッシュは直前の確認結果から転記します。
+
 ```sh
+python3 installer/air6-install.py device-verify ./air6-stock-backup --json
+python3 installer/air6-install.py device-loader-update --dry-run \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+python3 installer/air6-install.py device-loader-update --backup ./saved-loader \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
+    --current-sha256 CURRENT_SHA256 --target-sha256 TARGET_SHA256
+
 # OpenWrt をクリーン再インストール（純正ファームウェアと p46 は保持）
 python3 installer/air6-install.py device-reflash \
     --listen <HOST_IP> --runtime installer-runtime/bin \
@@ -227,7 +224,8 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
     --listen <HOST_IP> --runtime installer-runtime/bin
 ```
 
-純正ファームウェアへの復元では、保存済みの Slot B 書き込み領域・ユーザーデータ・パーティションテーブルを戻しつつ、現在の NV / 設定領域は保持されます。  
+純正復元は導入前に作成した形式 1 のバックアップ専用です。OpenWrt と p46 のデータは消去されます。現在の NV は維持し、Slot B の書き込み領域、p43、GPT と導入前の自動更新設定を戻します。導入後のバックアップは p44〜46 を含みません。
+
 クリーン再インストールではカーネルとルートファイルシステムの更新前にローダーを照合し、導入済みのローダーをそのまま残します。
 オフラインのディスクイメージ操作を含む全オプションは `python3 installer/air6-install.py --help` を参照してください。
 
@@ -240,7 +238,7 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
   - **macOS ホスト**: 自動 UART 接続、4 分割・3 分割インストール、無人コールドブート、ソフトウェア再起動、標準 `sysupgrade`（設定保持・リセット両方、`p46` 保持）、クリーン再インストール、ユーザー領域フォーマット、Slot A/B 切替、純正ファームウェア自動更新ブロック／許可、バックアップからの純正ファームウェア完全復元、および起動未完了時の Slot B 自動フォールバック。
   - **Windows 11 ホスト**: `Start Installer (Windows).bat` 起動、Web GUI、COM ポート自動検出（Silicon Labs CP210x ドライバ使用）、自動 UART early shell 接続、直結 LAN 通信、および Slot A/B 切替。
 - **実機未確認**
-  - v1.0.1 インストーラーでの新規導入と純正環境への完全復元。ARM64 仮想マシン上の模擬ディスクでは確認済みです。
+  - 今回の初回導入、gzip バックアップ、純正復元、自動更新設定とローダー単独更新はオフライン試験のみです。
   - Linux ホスト環境（ARM64 VM 内でのみ検証済み）。
   - Windows 11 での初回インストール／純正復元のフル通し実行。
   - 他の Air ターミナル 6 ハードウェアリビジョンや他の純正ファームウェアバージョン。

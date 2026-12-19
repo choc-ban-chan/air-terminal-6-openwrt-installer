@@ -21,7 +21,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 ## Requirements
 
 - **SoftBank Air Terminal 6**  
-  Setup and reinstall require stock Slot B `1.01.46` with Linux `5.4.238`. Slot A remains available for inspection and recovery.
+  Setup and reinstall require stock Slot B `1.01.46` with Linux `5.4.238`. Slot A supports inspection. Full recovery from Slot A is pending.
 - **Computer (macOS, Windows, or Linux)**  
   Python 3.9+ and a web browser. Uses Python's standard library only — no `pip install` and no admin/root privileges required.
 - **USB-TTL serial adapter** (e.g. CP2104)  
@@ -39,7 +39,7 @@ Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBan
 
 The [warm restart fix for Wi-Fi](BUILDING.md#hardware-handoff) is included in this loader. The v1.0.1 loader lacks this step.
 
-A clean reinstall requires the installed loader files to match the bundled kit. If they differ, stop and keep the current image. To replace the loader, first save any OpenWrt data you need, restore stock firmware from the verified backup for this device, then perform a fresh installation with a matching image.
+A clean reinstall requires a matching loader. The CLI can update a recognized loader separately. Stop if the installed files are unknown or damaged.
 
 ---
 
@@ -77,8 +77,8 @@ Select **Install OpenWrt** on the home screen and follow the on-screen steps:
    You can also adjust the OpenWrt kernel (FIT) partition size if needed.
    If stock firmware logs exceed 512 MiB, increase the stock firmware data & logs size as prompted.
 5. **Backup**  
-   Choose a folder to save your stock firmware backup (about 3 GiB) and keep **Block automatic stock firmware updates** enabled (recommended).  
-   *(If you already have a verified backup for this unit, you can check **Skip stock firmware backup** after reading the warning.)*
+   Choose a new folder. Setup saves stock firmware before changing the automatic update setting. Allow 4 GiB each for the compressed backup and temporary recovery space. Keep this device-specific data private.
+
 6. **Install**  
    Review the summary and start.
    Keep power and both cables connected until **Installation complete** appears.
@@ -183,29 +183,26 @@ Prepare the stock firmware early shell and a direct Ethernet link on any matchin
 python3 installer/air6-install.py device-inspect \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# 2. Block stock firmware automatic updates (recommended before backup)
-python3 installer/air6-install.py device-fota --mode disable \
-    --listen <HOST_IP> --runtime installer-runtime/bin
-
-# 3. Back up stock firmware (destination folder must not exist yet)
-python3 installer/air6-install.py device-backup ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin
-
-# 4. Install OpenWrt (4-partition default; replace EXPECTED_SHA256)
-python3 installer/air6-install.py device-install ./air6-stock-backup \
-    --listen <HOST_IP> --runtime installer-runtime/bin --kit installer-runtime/bin/kit.tar \
+# 2. Save stock, block updates, install and select Slot B
+python3 installer/air6-install.py device-setup ./air6-stock-backup --prevent-updates \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
-
-# 5. Select Slot B for next boot
-python3 installer/air6-install.py device-boot-slot --slot b \
-    --listen <HOST_IP> --runtime installer-runtime/bin
 ```
 
 *(For a 3-partition layout, add `--p43-sectors 1048576` and omit `--p45-sectors`. Sizes are 512-byte sectors in multiples of 8.)*
 
 ### Maintenance commands
 
+Review the changes and type YES to confirm writes. Use `--plan` for PC checks only. Copy both hashes from the live preview. To restore a saved loader, pass `--restore-kit ./saved-loader/kit.tar` to both preview and update and choose a new backup folder.
+
 ```sh
+python3 installer/air6-install.py device-verify ./air6-stock-backup --json
+python3 installer/air6-install.py device-loader-update --dry-run \
+    --listen <HOST_IP> --runtime installer-runtime/bin
+python3 installer/air6-install.py device-loader-update --backup ./saved-loader \
+    --listen <HOST_IP> --runtime installer-runtime/bin \
+    --current-sha256 CURRENT_SHA256 --target-sha256 TARGET_SHA256
+
 # Clean reinstall OpenWrt (keeps stock firmware and p46)
 python3 installer/air6-install.py device-reflash \
     --listen <HOST_IP> --runtime installer-runtime/bin \
@@ -228,7 +225,8 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
     --listen <HOST_IP> --runtime installer-runtime/bin
 ```
 
-Stock firmware restoration restores the saved Slot B writable area, user data, and partition table while retaining current NV/configuration regions.  
+Stock recovery requires a version 1 pre-install backup. It erases OpenWrt and p46 data, retains current NV and restores the Slot B overlay, p43, GPT and original automatic update settings. Maintenance snapshots exclude p44–46.
+
 A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It leaves the loader in place.
 Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.
 
@@ -241,7 +239,7 @@ Run `python3 installer/air6-install.py --help` for full options, including offli
   - **macOS host**: Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, software reboot, standard OpenWrt `sysupgrade` (keep/reset with `p46` preserved), clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, full stock firmware restoration from backup, and automatic fallback to stock Slot B on incomplete boot.
   - **Windows 11 host**: `Start Installer (Windows).bat` launcher, Web GUI, COM port auto-detection (with Silicon Labs CP210x driver), automatic UART early-shell connection, direct Ethernet transfer, and Slot A/B switching.
 - **Not yet verified on real hardware**
-  - Fresh installation and full stock restoration using the v1.0.1 installer. Both passed on a simulated disk in an ARM64 VM.
+  - The current setup, gzip backup, stock recovery, FOTA and loader update paths have only been tested offline.
   - Linux host (tested in an ARM64 VM only).
   - Full first-time install/rollback flow on Windows 11.
   - Other Air Terminal 6 hardware revisions or other stock firmware versions.
