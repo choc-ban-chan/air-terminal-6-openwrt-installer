@@ -132,12 +132,12 @@ static int partition(unsigned int number, const char *label, const char *start, 
 
 static int boot_control(void)
 {
-	unsigned char control[20];
 	/* Match all bytes through B success except the bounded B retry byte. */
 	unsigned char expected[] = {
 		0, 0, 0, 0, 'B', 'C', 'A', 'B', 1, 2, 0, 0,
 		14, 0, 1, 0, 0, 15, 0, 1
 	};
+	unsigned char control[sizeof(expected)];
 	struct stat st;
 	char dev[64], actual[64];
 	if (misc_fd < 0 || fstat(misc_fd, &st) || !S_ISBLK(st.st_mode) ||
@@ -150,7 +150,7 @@ static int boot_control(void)
 	if (memcmp(control, expected, sizeof(control)))
 		return fail("unsupported Stock B boot control");
 	if (control[B_RETRY] > MAX_RETRY)
-		return fail("Stock B retry count indicates an unfinished boot");
+		return fail("Stock B retry count indicates an unfinished boot; continuing stock startup");
 	return 0;
 }
 
@@ -195,7 +195,7 @@ static int storage(void)
 	return rom == 1 && overlay == 1 && !boot_control() ? 0 : -1;
 }
 
-static int stage(void)
+static int prepare_board(void)
 {
 	int fd = air6_open(&disks.kernel);
 	struct air6_fit fit;
@@ -228,8 +228,10 @@ static int load_module(const char *name)
 	char check[128], file[256];
 	struct stat s;
 	snprintf(check, sizeof(check), "/sys/module/%s", name);
-	if (!lstat(check, &s) || errno != ENOENT || module_count == sizeof(modules) / sizeof(modules[0]))
+	if (!lstat(check, &s) || errno != ENOENT || module_count == sizeof(modules) / sizeof(modules[0])) {
+		fprintf(stderr, "Air6: cannot claim %s\n", name);
 		return -1;
+	}
 	snprintf(file, sizeof(file), TOOLS "/%s.ko", name);
 	/* Record the attempt first. If removal fails we must reset. */
 	modules[module_count++] = name;
@@ -717,7 +719,7 @@ int main(int argc, char **argv)
 		error("unsuitable boot tmpfs");
 		goto refuse;
 	}
-	if (stage()) {
+	if (prepare_board()) {
 		error("FIT extraction or board preparation failed");
 		goto refuse;
 	}

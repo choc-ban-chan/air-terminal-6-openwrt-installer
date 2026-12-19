@@ -7,8 +7,7 @@
  #include <stdarg.h>
  #include <stdlib.h>
  #include <stdio.h>
-@@ -11,7 +12,16 @@
- 
+@@ -12,4 +13,13 @@
  static long dev_kexec_ioctl(int cmd, void *arg)
  {
 -	return ioctl(open("/dev/kexec", O_RDONLY), cmd, arg);
@@ -23,5 +22,3 @@
 +	errno = saved;
 +	return result;
  }
- 
- long syscall(long num, ...)

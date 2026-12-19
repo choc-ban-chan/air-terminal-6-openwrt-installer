@@ -53,7 +53,7 @@ identifies the external reset mode. No vendor driver code or binary is included.
 
 | Patch | SHA-256 | License |
 |---|---|---|
-| `loader/redir-fd.patch` | `4cfcb8400d1927e3b9afdd16d0187e1febcda0d8253ac7706dc9b41b7baa41ef` | GPL-2.0-or-later |
+| `loader/redir-fd.patch` | `fc5338929c746a8d6db9d9d52230879a3c150a9c834188cc92b3f7008eda526e` | GPL-2.0-or-later |
 | `loader/redir-getrandom.patch` | `22c1fc18dd66ec8801fb99380450517bf06102c10c916f721fd4d428afce8534` | GPL-2.0-or-later |
 | `loader/kexec-tools-kaslr-seed.patch` | `9f8f20d30804026501567148a5bd70f65b0b3d71715c5bf0d05a6d30148a3c54` | GPL-2.0 |
 | `loader/kexec-mod-air6.patch` | `6d394d6eeaf4443eb039c6ee513c518cc5423ad913d453bb1e85e14fff3e1196` | GPL-2.0-only |
