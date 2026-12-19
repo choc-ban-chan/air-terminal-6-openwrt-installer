@@ -35,7 +35,7 @@ for file in io storage reserve fdt-reserve stock-s00 wifi; do
     "$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$here/src" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
         -c "$here/src/$file.c" -o "$work/$file.o"
 done
-"$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$work" \
+"$cc" $flags -ffile-prefix-map="$here"=loader -isystem "$here/libfdt" -I"$work" -I"$here/src" -I"$here/fit" \
     -c "$here/prepare-air6-board.c" -o "$work/prepare-air6-board.o"
 for file in fit main; do
     "$cc" $flags -isystem "$here/libfdt" -I"$here/fit" -I"$ZLIB_PREFIX/include" \
@@ -59,7 +59,7 @@ link() {
 link air6-stock-s00 stock-s00 storage io reserve fit-fit wifi
 link air6-fit fit-main fit-fit
 link air6-fdt-reserve fdt-reserve reserve io
-link prepare-air6-board prepare-air6-board
+link prepare-air6-board prepare-air6-board io
 sh "$here/build-partx.sh" "$runtime/partx"
 
 cp -R "$here/kexec-mod" "$work/kexec-mod"

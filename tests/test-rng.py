@@ -29,6 +29,7 @@ def main(tool, board, fixture):
                 assert seed(output, 'kaslr-seed') == list('87654321')
                 assert seed(output, 'rng-seed') == ['2a'] * 32
             else:
+                assert b'seed unavailable' in result.stderr and b'incompatible' not in result.stderr
                 assert not output.exists()
             if case == 'timeout':
                 assert 11.5 <= elapsed < 16, elapsed
@@ -41,6 +42,7 @@ def main(tool, board, fixture):
             output = work / 'rejected.dtb'
             result = subprocess.run([tool, stale, output], capture_output=True)
             assert result.returncode == 1 and not output.exists()
+            assert b'incompatible' in result.stderr
         print('PASS prefilled seeds refused')
         previous = {}
         for run in ('first', 'second'):

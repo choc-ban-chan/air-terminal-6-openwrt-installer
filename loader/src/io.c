@@ -34,7 +34,10 @@ ssize_t read_file(const char *path, void *buffer, size_t capacity)
 			break;
 		used += (size_t)count;
 	}
-	if (read(fd, &extra, 1) != 0)
+	do {
+		count = read(fd, &extra, 1);
+	} while (count < 0 && errno == EINTR);
+	if (count != 0)
 		goto failed;
 	if (close(fd))
 		return -1;
@@ -65,7 +68,11 @@ int write_file(const char *path, const void *buffer, size_t size, int exclusive)
 		}
 		used += (size_t)count;
 	}
-	return close(fd);
+	if (!close(fd))
+		return 0;
+	if (exclusive)
+		unlink(path);
+	return -1;
 }
 
 static int run(const char *const args[], char *buffer, size_t capacity)
