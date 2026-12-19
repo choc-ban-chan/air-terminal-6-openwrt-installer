@@ -176,6 +176,9 @@ def main(args):
                         assert result['plan'] == preview and result['partitions'] == {'p26': 'restored'}
                         assert fixture.compare(reference, disk) == 536870912
                     print('PASS Web stock upload, live confirmation and recovery of p26', flush=True)
+                    # A completed repair invalidates the wizard's device inspection.
+                    assert client.request('config')['snapshot'] is None
+                    assert client.operation('inspect', common, env)['inspection']['state'] == 'stock'
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
                                                                p43_sectors=262144,p45_sectors=262144,wizard=True),env)
                     assert installed['data']['filesystem']=='ext4' and installed['data']['label']=='openwrt_data'
