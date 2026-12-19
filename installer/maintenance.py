@@ -20,6 +20,27 @@ def selection(action, params):
     return TARGETS[target]
 
 
+def check_overlay(src, first, size, expected):
+    # Match agent.c overlay_boundary, including smaller candidates in padding.
+    found = None
+    for at in range(first, size - 2048, 65536):
+        src.seek(at + 1024)
+        sb = src.read(1024)
+        if len(sb) != 1024:
+            raise ValueError('Short overlay probe')
+        if sb[56:58] != b'\x53\xef':
+            continue
+        blocks, shift = (struct.unpack_from('<I', sb, i)[0] for i in (4, 24))
+        if shift <= 6 and blocks and blocks << (10 + shift) <= size - at:
+            if found is not None:
+                raise ValueError('Ambiguous ext4 overlay')
+            if at == expected and struct.unpack_from('<I', sb, 336)[0]:
+                raise ValueError('Invalid ext4 extent')
+            found = at
+    if found != expected:
+        raise ValueError('Expected ext4 at the saved overlay boundary')
+
+
 def check_format(part, path, row, *, external=False):
     size = row['raw_bytes']
     length = path.stat().st_size
@@ -46,20 +67,16 @@ def check_format(part, path, row, *, external=False):
                     ((n + page - 1) // page) * page for n in (recovery, dtb))):
                 raise ValueError('Invalid Android boot image extent')
             return
-        offset = 0
         if part in (26, 39):
             used = struct.unpack_from('<Q', header, 40)[0]
+            first = (used + 65535) & ~65535
             offset = row['squashfs_prefix_bytes']
             if header[:4] != b'hsqs' or header[28:32] != b'\4\0\0\0' or used < 96 or \
-                    ((used + 65535) & ~65535) > offset:
+                    first > offset:
                 raise ValueError('Invalid stock SquashFS or overlay boundary')
-        src.seek(offset + 1024)
-        sb = src.read(1024)
-        if len(sb) != 1024 or sb[56:58] != b'\x53\xef':
-            raise ValueError('Expected ext4 data')
-        blocks, shift, high = (struct.unpack_from('<I', sb, i)[0] for i in (4, 24, 336))
-        if high or shift > 6 or (blocks << (10 + shift)) != size - offset:
-            raise ValueError('Invalid ext4 extent')
+            check_overlay(src, first, size, offset)
+        else:
+            backup.check_stock_data(header, size)
 
 
 def stage_external(part, source, path, row, expected):

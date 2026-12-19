@@ -89,6 +89,32 @@ class Policy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'failed'):
             maintenance.prepare(op, None)
 
+    def test_unique_saved_overlay_boundary(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / 'root'
+            data = bytearray(4 * 65536)
+            data[:4] = b'hsqs'
+            data[28] = 4
+            data[40] = 96
+            row = dict(raw_bytes=len(data), squashfs_prefix_bytes=131072)
+            for at in (131072, 65536, 196608):
+                data[at + 1080:at + 1082] = b'\x53\xef'
+                struct.pack_into('<I', data, at + 1028, 32)
+                path.write_bytes(data)
+                for part in (26, 39):
+                    if at == 131072:
+                        maintenance.check_format(part, path, row, external=True)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                            maintenance.check_format(part, path, row, external=True)
+                if at != 131072:
+                    data[at + 1080] = 0
+            data[131072 + 1080] = 0
+            data[65536 + 1080] = 0x53
+            path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, 'boundary'):
+                maintenance.check_format(26, path, row)
+
     def test_external_boot_extent(self):
         header = bytearray(4096)
         header[:8] = b'ANDROID!'
