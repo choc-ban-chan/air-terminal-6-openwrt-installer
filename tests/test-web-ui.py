@@ -237,7 +237,7 @@ class WebTest(unittest.TestCase):
         sector=bytearray(512);sector[4:12]=b'BCAB\x01\x02\0\0'
         sector[12:15]=bytes((15,0,1));sector[17:20]=bytes((14,0,1))
         session=Mock();session.call.return_value=(bytes(sector),None)
-        with patch.object(web_ui.device,'device_layout',return_value=({'bytes':512},SimpleNamespace(parts={},front=b"front",back=b"back"))), \
+        with patch.object(web_ui.device,'device_layout',return_value=({'bytes':512,'slot':'a'},SimpleNamespace(parts={},front=b"front",back=b"back"))), \
              patch.object(web_ui.device,'call_json',return_value={'installed':False}), \
              patch.object(web_ui.device,'partition_hashes',return_value={}), \
              patch.object(web_ui.device,'p43_usage',return_value={}):
