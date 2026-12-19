@@ -58,6 +58,21 @@ class TransferTest(unittest.TestCase):
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_remove_only_failed_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            prior = folder / 'p1.bin.gz'
+            prior.write_bytes(b'keep')
+            def fail(out, raw):
+                out.write(b'partial')
+                raise TimeoutError
+            with self.assertRaises(TimeoutError):
+                backup.save_image(folder, 'p3', 10, fail)
+            with self.assertRaises(FileExistsError):
+                backup.save_image(folder, 'p1', 10, fail)
+            self.assertEqual(list(folder.iterdir()), [prior])
+            self.assertEqual(prior.read_bytes(), b'keep')
+
     def test_stock_data_eligibility(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(device, 'stage_tools'):
             folder = Path(tmp)

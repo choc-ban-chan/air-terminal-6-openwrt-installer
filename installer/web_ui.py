@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 import device
 from device_transport import Session
 from images import MIB, digest, regular
-from operations import Operation, edits_fota, normalized, destructive, plan, failure, setup_steps, public_result, requires_live_plan
+from operations import Operation, edits_fota, normalized, destructive, plan, failure, session_failure, setup_steps, public_result, requires_live_plan
 from web_platform import Folders, detect_ipv4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -264,6 +264,9 @@ class App:
 
     def event(self, job, kind, **values):
         with self.lock:
+            if kind == 'progress' and values.get('stage') in ('write', 'readback'):
+                job['last_write'] = {k: values[k] for k in ('operation', 'target', 'offset', 'length') if k in values}
+                job['last_write_stage'] = values['stage']
             if kind == 'finished_step':
                 job['steps'] = {**job['steps'], values['step']: True}
             sequence = job['events'][-1]['sequence'] + 1 if job['events'] else 1
@@ -385,10 +388,12 @@ class App:
         except Exception as error:
             with self.lock:
                 job['status'], job['phase'] = 'failed', 'failed'
-                started = bool(session and getattr(session, 'write_started', False))
-                if started or job['action'] == 'inspect':
+                detail = session_failure(error, session, self.safe_error(error, session))
+                if detail.get('last_write'):
+                    job['last_write'] = detail['last_write']
+                if not detail['retryable'] or job['action'] == 'inspect':
                     self.snapshot = None
-                job['failure'] = failure(error, self.safe_error(error, session), started)
+                job['failure'] = detail
                 job['error'] = job['failure']['message']
             self.event(job, 'failed', message=job['error'])
         finally:

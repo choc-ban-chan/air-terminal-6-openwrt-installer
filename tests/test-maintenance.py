@@ -231,12 +231,17 @@ class Policy(unittest.TestCase):
         def timeout(args, work):
             with patch('http.server.ThreadingHTTPServer'), patch('threading.Thread.start'):
                 session = args._session = Session('127.0.0.1', 0, Path(__file__))
+            events = []
+            session.event = events.append
             def respond(command):
                 session.pending['value'] = (b'a' * 64, None)
                 session.pending['done'].set()
             session.commands.put = respond
             session.call('restore-part', 39, 4096, 'b'*64, 'a'*64, 'resource')
             session.call('restore-part', 38, 4096, 'b'*64, 'c'*64, 'resource')
+            self.assertEqual([(e['stage'], e['target']) for e in events],
+                             [('write', 'p39'), ('readback', 'p39'), ('write', 'p38')])
+            self.assertTrue(events[1]['verified'])
             session.commands.put = Mock()
             session.call('write', 0, 512, 512, 'a'*64, 'resource', timeout=0)
 

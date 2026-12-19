@@ -65,6 +65,14 @@ function showErr(e){
     box.append(el('div',{className:'alert-msg',textContent:f.message||e.message||String(e)}));
     const hintText=f.code==='write_uncertain'?t('err_write_uncertain_guide'):(f.recovery_hint||f.recovery||'');
     if(hintText)box.append(el('div',{className:'alert-hint',textContent:hintText}));
+    if(f.recovery_hint&&f.recovery_hint!==hintText)
+      box.append(el('div',{className:'alert-hint',textContent:f.recovery_hint}));
+    if(f.last_write){
+      const describe=w=>w.target+(w.offset!=null?' +'+w.offset+' ('+w.length+' B)':'');
+      const lines=[t('err_last_op_lbl')+': '+f.last_write.operation+' '+describe(f.last_write)];
+      if(f.readbacks?.length)lines.push((lang==='ja'?'照合済み範囲':'Verified extents')+': '+f.readbacks.map(describe).join(', '));
+      box.append(el('div',{className:'alert-hint',textContent:lines.join('\n')}));
+    }
     const ctx=e.context||lastRunContext;
     if(ctx&&(f.code==='write_uncertain'||ctx.backupPath||ctx.lastStage)){
       const details=[];
@@ -138,7 +146,11 @@ async function poll(id,action,opts){
       $('run-cancel-wrap').hidden=!job.can_cancel;
       if(job.progress&&typeof lastRunContext!=='undefined'&&lastRunContext){
         if(job.progress.stage)lastRunContext.lastStage=String(job.progress.stage);
-        if(job.progress.target)lastRunContext.lastTarget=String(job.progress.target);
+        lastRunContext.lastTarget=job.progress.target||'';
+        if(job.last_write&&job.last_write_stage){
+          lastRunContext.lastStage=job.last_write_stage;
+          lastRunContext.lastTarget=job.last_write.target;
+        }
       }
       if(action==='setup'&&job.steps){
         const order=['backup','fota','install','slot'];

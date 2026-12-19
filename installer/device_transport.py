@@ -58,7 +58,9 @@ def receive(stream, headers, pending, event):
         elif target.write(block) != len(block):
             raise OSError('short backup write')
         done += len(block)
-        event({'stage': pending['op'], 'bytes': done, 'total': length})
+        # A write response is a receipt. Its byte count is not media progress.
+        if not pending.get('writing'):
+            event({'stage': pending['op'], 'bytes': done, 'total': length, **pending.get('extent', {})})
     actual = value.hexdigest()
     if not hmac.compare_digest(actual.encode('ascii'), stream.read(64)):
         raise ValueError('device/PC stream digest differs')
@@ -243,7 +245,11 @@ class Session:
                        done=threading.Event(), claimed=False, hash=payload_hash or hashlib.sha256())
         if op == 'read':
             pending['exact'] = int(args[2])
-        elif target is not None:
+        if op in ('read', 'hash'):
+            pending['extent'] = dict(target=f'p{args[0]}' if args[0] else 'GPT')
+        elif op == 'boot-read':
+            pending['extent'] = dict(target=args[0])
+        if op != 'read' and target is not None:
             pending['exact'] = limit
         with self.lock:
             if self.failed:
@@ -267,7 +273,8 @@ class Session:
                 if op == 'write':
                     self.last_write.update(offset=args[1], length=args[2])
                 self.write_started = True
-                self.event({'stage': 'write', 'target': op, 'can_cancel': False})
+                pending['writing'] = True
+                self.event(dict(stage='write', can_cancel=False, **self.last_write))
             self.commands.put((' '.join([str(self.counter)] + fields) + '\n').encode('ascii'))
             if not pending['done'].wait(timeout):
                 raise TimeoutError('Device response deadline expired')
@@ -276,7 +283,7 @@ class Session:
             if op in ('write', 'restore-part', 'restore39'):
                 if pending['value'][0] == args[3].encode('ascii'):
                     self.readbacks.append(self.last_write)
-                self.event({'stage': 'readback', 'target': op, 'can_cancel': False})
+                    self.event(dict(stage='readback', verified=True, can_cancel=False, **self.last_write))
             return pending['value']
         except BaseException:
             self.failed = True

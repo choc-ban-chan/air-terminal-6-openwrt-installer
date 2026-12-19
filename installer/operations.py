@@ -206,6 +206,16 @@ def failure(error, message=None, write_started=False, *, last_write=None):
                 recovery_hint=hint, recovery=hint)
 
 
+def session_failure(error, session, message=None):
+    started = bool(session and getattr(session, 'write_started', False))
+    last = getattr(session, 'last_write', None)
+    detail = failure(error, message, started, last_write=last)
+    if started:
+        detail.update(last_request=getattr(session, 'last_request', None),
+                      last_write=last, readbacks=list(getattr(session, 'readbacks', [])))
+    return detail
+
+
 def normalized(action, params):
     if not isinstance(action, str) or action not in WRITES or not isinstance(params, dict):
         raise ValueError('Unknown operation')

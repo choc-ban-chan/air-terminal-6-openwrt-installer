@@ -812,7 +812,9 @@ async function testCodexReviewHardening() {
           progress: { stage: 'write', target: 'p45' },
           events: [{ sequence: 1, kind: 'progress', stage: 'write', target: 'p45' }],
           bootstrap: '', error: 'Device response deadline expired',
-          failure: { code: 'write_uncertain', category: 'write_or_readback_failed', message: 'Device response deadline expired', recovery_hint: 'Keep power and backup.' },
+          failure: { code: 'write_uncertain', category: 'write_or_readback_failed', message: 'Device response deadline expired',
+            last_write: { operation: 'write', target: 'p45', offset: 512, length: 1024 },
+            recovery_hint: 'Check the previous extent.' },
         });
       }
       return { status: 202, body: { id } };
@@ -871,6 +873,7 @@ async function testCodexReviewHardening() {
   const alertText = doc.getElementById('alert').textContent;
   assert.ok(alertText.includes('/tmp/my-stock-bk'), 'Failed write must preserve backup folder path in alert');
   assert.ok(alertText.includes('write (p45)'), 'Failed write must preserve last stage and target in alert');
+  assert.ok(alertText.includes('Check the previous extent.') && alertText.includes('p45 +512 (1024 B)'));
   assert.ok(alertText.includes('GPT mismatch'), 'write_uncertain must mention GPT mismatch refusal possibility');
 
   console.log('PASS Codex review hardening: stale inspect invalidation, B retry 2 gate, custom layout, all-unchanged p39 handling, 4-step skipped FOTA, and write_uncertain context');

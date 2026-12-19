@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Standard backup files. Device policy and writes stay in device.py."""
+from contextlib import contextmanager
 import gzip
 import hashlib
 import io
@@ -55,10 +56,27 @@ class StoredHash:
         return len(block)
 
 
+@contextmanager
+def new_image(path):
+    # Exclusive creation must succeed before this job owns anything to remove.
+    output = private_file(path)
+    identity = os.fstat(output.fileno())
+    try:
+        with output:
+            yield output
+    except BaseException:
+        try:
+            if os.path.samestat(identity, path.lstat()):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def save_image(directory, name, size, send, prefix=None):
     path = directory / (name + '.bin.gz')
     raw = PayloadHash(prefix)
-    with private_file(path) as output:
+    with new_image(path) as output:
         stored = StoredHash(output)
         with gzip.GzipFile(filename='', mode='wb', compresslevel=1, fileobj=stored, mtime=0) as compressed:
             send(compressed, raw)

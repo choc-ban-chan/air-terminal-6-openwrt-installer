@@ -262,6 +262,30 @@ class WebTest(unittest.TestCase):
             self.assertEqual(status,202);self.assertEqual(self.wait(job['id'])['status'],'complete')
             self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})[0],403)
 
+    def test_uncertain_web_write_survives_event_eviction(self):
+        def interrupted(operation, session, **kwargs):
+            session.last_write = dict(operation='restore-part', target='p38')
+            session.last_request = 'restore-part'
+            session.write_started = True
+            session.readbacks = [dict(operation='restore-part', target='p39')]
+            session.event(dict(stage='write', **session.last_write))
+            for i in range(1001):
+                session.event(dict(stage='read', bytes=i, total=1001))
+            raise TimeoutError('deadline')
+        with patch.object(web_ui, 'Session', FakeSession), patch.object(web_ui.Operation, 'execute', interrupted):
+            params = dict(listen='127.0.0.1', slot='a')
+            self.app.snapshot = stock_snapshot()
+            token = self.app.confirmation('boot-slot', params)['confirmation']
+            job = self.wait(self.app.start('boot-slot', params, token)['id'])
+        self.assertEqual(job['last_write_stage'], 'write')
+        self.assertEqual(job['last_write']['target'], 'p38')
+        detail = job['failure']
+        self.assertEqual(detail['last_write'], job['last_write'])
+        self.assertEqual(detail['readbacks'][0]['target'], 'p39')
+        self.assertFalse(detail['retryable'])
+        self.assertIn('healthy stock slot', detail['recovery_hint'])
+        self.assertIsNone(self.app.snapshot)
+
     def test_inspection_history_and_failed_refresh(self):
         params = dict(listen='127.0.0.1')
         old = stock_snapshot()

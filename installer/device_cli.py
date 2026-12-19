@@ -10,7 +10,7 @@ from pathlib import Path
 
 import device
 from device_transport import Session
-from operations import Operation, failure, plan, public_result
+from operations import Operation, session_failure, plan, public_result
 
 
 def progress(value):
@@ -79,12 +79,7 @@ def run_session(args):
         return 0
     except (KeyboardInterrupt, OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
         session = getattr(args, '_session', None)
-        started = bool(session and session.write_started)
-        detail = failure(error, write_started=started, last_write=getattr(session, 'last_write', None))
-        if started:
-            detail.update(last_request=getattr(session, 'last_request', None),
-                          last_write=getattr(session, 'last_write', None),
-                          readbacks=getattr(session, 'readbacks', []))
+        detail = session_failure(error, session)
         print(json.dumps({'error': detail['message'], **detail}), file=sys.stdout if args.json else sys.stderr)
         if not detail['retryable']:
             return 6
