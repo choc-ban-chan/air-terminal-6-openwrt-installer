@@ -50,6 +50,14 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 operations.plan('reflash', {} if running == 'a' else dict(recovery_backup='saved'), state)
 
+    def test_partial_changes_only_warn_about_affected_partitions(self):
+        params = dict(target='slot-b', recovery_slot='a')
+        for same, changed, absent in [('p39', 'p38', 'REPLACES_B_OVERLAY_AND_LOADER'),
+                                      ('p38', 'p39', 'SHORT_BOOT_IMAGES_ZERO_PADDED')]:
+            plan = operations.plan('image-write', params, statuses={same: 'unchanged', changed: 'replace'})
+            self.assertEqual(plan['erases'], [changed])
+            self.assertNotIn(absent, plan['warnings'])
+
     def test_active_recovery(self):
         for slot in 'ab':
             state = boot.describe(boot.boot_control(self.sector, slot), slot)
@@ -175,6 +183,7 @@ class Policy(unittest.TestCase):
         noop = operations.plan('boot-slot', dict(slot='b'), rearm['boot_after'])
         self.assertIsNone(noop['misc_write'])
         self.assertFalse(noop['changes'])
+        self.assertFalse(noop['confirmation_required'])
         self.assertNotEqual(rearm['plan_digest'], noop['plan_digest'])
         session = Mock()
         session.call.return_value = self.sector, None

@@ -262,6 +262,41 @@ class WebTest(unittest.TestCase):
             self.assertEqual(status,202);self.assertEqual(self.wait(job['id'])['status'],'complete')
             self.assertEqual(self.post('/api/jobs',{'action':'boot-slot','params':params,**confirmation})[0],403)
 
+    def test_inspection_history_and_failed_refresh(self):
+        params = dict(listen='127.0.0.1')
+        old = stock_snapshot()
+        with patch.object(web_ui, 'Session', FakeSession), patch.object(
+                web_ui.Operation, 'execute', side_effect=[old, {'status': 'disabled'}, ValueError('offline')]):
+            first = self.wait(self.app.start('inspect', params)['id'])
+            self.wait(self.app.start('fota', dict(params, mode='status'))['id'])
+            self.assertEqual(first['result']['fota']['slots']['a']['enabled'], 1)
+            self.assertEqual(self.app.snapshot['fota']['status'], 'disabled')
+            self.assertEqual(self.wait(self.app.start('inspect', params)['id'])['status'], 'failed')
+            self.assertIsNone(self.app.snapshot)
+            with self.assertRaises(web_ui.ApiError):
+                self.app.confirmation('setup', dict(params, image='file', sha256='a'*64,
+                                                    prevent_updates=False, backup='new'))
+
+    def test_no_changes_and_evicted_pin(self):
+        action = 'selective-restore'
+        params = web_ui.normalized(action, dict(listen='127.0.0.1', backup='saved', recovery_slot='a', target='p39'))
+        for status in ('unchanged', 'replace'):
+            details = web_ui.plan(action, params, statuses={'p39': status})
+            apply = dict(params, plan_digest=details['plan_digest'])
+            self.app.jobs['preview'] = dict(status='complete', result=dict(plan=details),
+                                            _review=web_ui.fingerprint(action, apply))
+            if status == 'unchanged':
+                self.assertFalse(details['confirmation_required'])
+                self.assertFalse(details['warnings'] or details['erases'] or details['changes'])
+                with self.assertRaisesRegex(web_ui.ApiError, 'No changes'):
+                    self.app.confirmation(action, apply)
+                continue
+            token = self.app.confirmation(action, apply)['confirmation']
+            self.app.jobs.clear()
+            with self.assertRaisesRegex(web_ui.ApiError, 'live preview'):
+                self.app.start(action, apply, token)
+            self.assertIsNone(self.app.active)
+
     def test_progress_and_structured_api_dispatch(self):
         state={'state':'stock','layout_kind':'stock_43','partitions':{43:{'size':786432}},'boot_control':{'preferred_slot':'b'}}
         def inspect(session,runtime,require_slot_b,verify_hashes=True):

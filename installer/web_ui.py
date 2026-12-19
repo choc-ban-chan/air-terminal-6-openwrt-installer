@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Loopback HTTP adapter for shared installer operations."""
 import argparse
+from copy import deepcopy
 import hashlib
 import hmac
 import http.server
@@ -204,6 +205,8 @@ class App:
             raise ApiError('This operation does not need a confirmation')
         with self.lock:
             details = self.describe(action, params)
+            if not details['confirmation_required']:
+                raise ApiError('No changes to confirm', 409)
             if edits_fota(action, params) and not details.get('fota'):
                 raise ApiError('Inspect FOTA or review a live plan first', 409)
             if action == 'setup' and not self.snapshot:
@@ -225,10 +228,14 @@ class App:
         with self.lock:
             if self.closed or self.active:
                 raise ApiError('Wait for the current operation to finish', 409)
-            if destructive(action, params):
+            write = destructive(action, params)
+            if write:
                 record = self.confirmations.pop(confirmation, None) if isinstance(confirmation, str) else None
-                if not record or record[1] < time.monotonic() or not hmac.compare_digest(record[0], fingerprint(action, params)):
+                if not record or record[1] <= time.monotonic() or not hmac.compare_digest(record[0], fingerprint(action, params)):
                     raise ApiError('Confirm this exact operation before continuing', 403)
+            details = self.describe(action, params)
+            if write and (not details['confirmation_required'] or record[2] != details):
+                raise ApiError('Plan changed. Review it again before confirming.', 409)
             if action == 'setup' and (not self.snapshot or not device.setup_allowed(self.snapshot['inspection'])):
                 raise ApiError('Check a stock device first', 409)
             if params.get('wizard'):
@@ -241,8 +248,11 @@ class App:
                    '_session': None, '_cancelled': False}
             if action == 'setup':
                 job['steps'] = dict.fromkeys(setup_steps(params), False)
-            job['plan'] = record[2] if destructive(action, params) else self.describe(action, params)
-            job['_confirmed'] = destructive(action, params) and bool(confirmation)
+            job['plan'] = details
+            job['_confirmed'] = write
+            if action == 'inspect':
+                self.snapshot = None
+                self.confirmations.clear()
             self.active = job
             self.jobs[job['id']] = job
             while len(self.jobs) > 20:
@@ -356,15 +366,17 @@ class App:
                         del apply['preview']
                         job['_review'] = fingerprint(action, apply)
                     elif action == 'inspect':
-                        self.snapshot = result
+                        self.snapshot = deepcopy(result)
                     elif action == 'backup':
                         self.backup_done = str(operation.backup)
                     elif action == 'rollback':
                         self.backup_done = None
                     elif action == 'fota' and self.snapshot:
-                        self.snapshot['fota'] = result
+                        self.snapshot['fota'] = deepcopy(result)
                     elif action == 'boot-slot' and self.snapshot:
-                        self.snapshot['inspection']['boot_control'] = result['plan']['boot_after']
+                        inspected = self.snapshot['inspection']
+                        inspected['boot_control'] = deepcopy(result['plan']['boot_after'])
+                        inspected['setup_allowed'] = device.setup_allowed(inspected)
                     job['result'] = result
                     job['status'], job['phase'] = 'running', 'finishing'
             with self.lock:
@@ -374,7 +386,7 @@ class App:
             with self.lock:
                 job['status'], job['phase'] = 'failed', 'failed'
                 started = bool(session and getattr(session, 'write_started', False))
-                if started:
+                if started or job['action'] == 'inspect':
                     self.snapshot = None
                 job['failure'] = failure(error, self.safe_error(error, session), started)
                 job['error'] = job['failure']['message']

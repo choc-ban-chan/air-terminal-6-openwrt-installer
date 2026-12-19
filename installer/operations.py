@@ -72,8 +72,10 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         changes = list(WRITES['reflash'])
     target = {key: params[key] for key in ('target', 'recovery_slot', 'slot', 'mode', 'current_sha256', 'target_sha256',
               'sha256', 'p43_sectors', 'p44_sectors', 'p45_sectors') if key in params}
+    if statuses:
+        changes = [name for name in changes if statuses[name] != 'unchanged']
     warnings = []
-    if action == 'image-write' and stock_inputs(action, params):
+    if changes and action == 'image-write' and stock_inputs(action, params):
         warnings.append('IMAGE_COMPATIBILITY_NOT_CHECKED')
         if any(key in changes for key in ('p25', 'p38')):
             warnings.append('SHORT_BOOT_IMAGES_ZERO_PADDED')
@@ -90,20 +92,18 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         erases = ['OpenWrt settings']
     if action == 'format-data' or stock_inputs(action, params):
         erases = changes.copy()
-    if stock_inputs(action, params) and 39 in maintenance.selection(action, params):
+    if 'p39' in changes:
         warnings.append('REPLACES_B_OVERLAY_AND_LOADER')
-    if params.get('target') in ('p25', 'p26', 'p38', 'p39'):
+    if changes and params.get('target') in ('p25', 'p26', 'p38', 'p39'):
         warnings.append('MIXED_SLOT_VERSION_RISK')
     verification = dict(sha256='not_applicable', format='not_applicable', signature='not_checked')
     if action in ('reflash', 'setup', 'install', 'image-write', 'selective-restore'):
-        warnings.append('SIGNATURE_NOT_CHECKED')
+        if changes:
+            warnings.append('SIGNATURE_NOT_CHECKED')
         if checked:
             verification.update(sha256='verified', format='verified')
     impact = dict(changes_boot_slot=None if slot else False, boot_slot_before=None,
                   boot_slot_after=None, retry_reset=None if slot else [], misc_write=None)
-    if statuses:
-        changes = [name for name in changes if statuses[name] != 'unchanged']
-        erases = changes.copy()
     if control:
         if action in ('setup', 'install') and not device.install_control(control):
             raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
@@ -131,7 +131,7 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
             raise ValueError('Expected the Slot A recovery shell')
     result = dict(action=action, enabled=True, live_plan_required=requires_live_plan(action, params),
                   partition_status=statuses or {}, target=target, targets=changes, changes=changes,
-                  confirmation_required=bool(changes) or bool(slot), keeps=preserves, preserves=preserves,
+                  confirmation_required=bool(changes), keeps=preserves, preserves=preserves,
                   power_warning=bool(changes), erases=erases, warnings=warnings,
                   verification=verification, reboot_required='required' if changes else 'none',
                   selected_slot=slot, **impact)
@@ -438,6 +438,8 @@ class Operation:
             raise ValueError('Device or inputs changed. Review the live plan again.')
         if requires_live_plan(action, p) and not p.get('plan_digest'):
             raise ValueError('Review the live plan and supply its plan digest')
+        if not details['confirmation_required'] and statuses:
+            return dict(plan=details, partitions=statuses, status='no-op', gpt_unchanged=True)
         if review:
             confirmed = review(details)
         if not confirmed:
