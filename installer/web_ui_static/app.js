@@ -104,6 +104,9 @@ function translate(){
   if($('done-title')?.dataset.i18n)$('done-title').textContent=t($('done-title').dataset.i18n);
   if($('done-sub')?.dataset.i18n)$('done-sub').textContent=t($('done-sub').dataset.i18n);
   renderOsGuide();renderPorts();renderAddresses();renderHash();renderStorage();
+  syncPathBar($('backup'),$('backup-path-bar'),$('backup-path-full'));
+  syncPathBar($('image-local-path'),$('image-local-path-bar'),$('image-local-path-full'));
+  if(lastShownErr&&!$('alert')?.hidden)showErr(lastShownErr);
   if(lastDoneAction&&lastDoneJob&&!busy&&((mode==='install'&&step===7)||(mode==='recovery'&&step===4))){
     renderDoneExtra(lastDoneAction,lastDoneJob);
   }
@@ -122,9 +125,10 @@ async function restoreActiveJobIfAny(){
     busy=true;
     cursor=0;
     $('setup-checklist').hidden=act!=='setup';
+    if($('run-progress-wrap'))$('run-progress-wrap').hidden=true;
     $('run-spinner').hidden=false;
-    $('run-title').textContent=t(act==='setup'?'installing_title':'running_title');
-    $('run-sub').textContent=t('do_not_turn_off');
+    $('run-title').textContent=t('checking_device_title');
+    $('run-sub').textContent=t('checking_device_hint');
     renderView();
     await poll(jobId,act);
   }catch(e){
@@ -184,10 +188,13 @@ $('ip-refresh').onclick=loadConfig;
 $('uart-select').onchange=()=>{$('uart-manual-wrap').hidden=$('uart-select').value!=='__manual__';syncButtons()};
 $('uart-manual').oninput=$('manual-address').oninput=syncButtons;
 $('backup').oninput=()=>{
+  syncPathBar($('backup'),$('backup-path-bar'),$('backup-path-full'));
   syncButtons();
   clearTimeout(wizBackupPlanTimer);
   wizBackupPlanTimer=setTimeout(refreshWizBackupWarnings,250);
 };
+if($('backup-path-copy'))$('backup-path-copy').onclick=()=>copyText($('backup').value.trim(),'path_copied');
+if($('image-local-path-copy'))$('image-local-path-copy').onclick=()=>copyText($('image-local-path').value.trim(),'path_copied');
 $('address').onchange=()=>{$('manual-ip-wrap').hidden=$('address').value!=='manual';syncButtons()};
 $('trusted').oninput=()=>{invalidateSetupReview();renderHash()};
 $('btn-check-local-image').onclick=checkLocalOpenwrtImage;
@@ -195,7 +202,7 @@ $('stock-size').oninput=renderStorage;
 $('kernel-size').oninput=renderStorage;
 document.querySelectorAll('[name=layout]').forEach(el=>el.onchange=renderStorage);
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('bootstrap').value);$('copy').textContent=t('copied')}catch{$('bootstrap').select()}};
-$('browse').onclick=()=>openFolders('backup','new','pre-install-stock',()=>{refreshWizBackupWarnings()});
+$('browse').onclick=()=>openFolders('backup','new','pre-install-stock',()=>{syncPathBar($('backup'),$('backup-path-bar'),$('backup-path-full'));refreshWizBackupWarnings()});
 $('folder-root').onchange=()=>browse($('folder-root').value);
 $('folder-up').onclick=()=>browse(folderState.root,folderState.parent||'');
 $('folder-cancel').onclick=()=>$('folders').close();

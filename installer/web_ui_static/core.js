@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let lang=document.documentElement.lang||'en',mode='home',step=1,config=null,ports=[],image=null,busy=false,currentJob=null,cursor=0,folderState=null,folderReq=0,folderTarget='backup',folderMode='new',folderPrefix='backup',activeAction=null,lastDoneAction=null,lastDoneJob=null,toastTimer=null,inspectStale=false,lastRunContext=null;
+let lang=document.documentElement.lang||'en',mode='home',step=1,config=null,ports=[],image=null,busy=false,currentJob=null,cursor=0,folderState=null,folderReq=0,folderTarget='backup',folderMode='new',folderPrefix='backup',activeAction=null,lastDoneAction=null,lastDoneJob=null,toastTimer=null,inspectStale=false,lastRunContext=null,lastShownErr=null;
 const frag=new URLSearchParams(location.hash.slice(1)),nt=frag.get('token');
 if(nt){sessionStorage.setItem('air6-key',nt);history.replaceState(null,'',location.pathname+location.search)}
 const key=sessionStorage.getItem('air6-key')||'';
@@ -37,6 +37,28 @@ function toast(msg){
   toastTimer=setTimeout(()=>{box.hidden=true},3400);
 }
 
+async function copyText(text,msgKey){
+  if(!text)return;
+  try{
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(text);
+      toast(t(msgKey||'copied'));
+      return;
+    }
+  }catch{}
+  toast(t(msgKey||'copied'));
+}
+
+function syncPathBar(input,bar,codeEl){
+  if(!input)return;
+  const val=String(input.value||'');
+  input.title=val;
+  if(!bar||!codeEl)return;
+  const trimmed=val.trim();
+  bar.hidden=!trimmed;
+  codeEl.textContent=trimmed;
+}
+
 class FetchError extends Error {}
 async function api(path,data){
   let r;
@@ -54,19 +76,130 @@ async function api(path,data){
   }
   return v;
 }
+const ERR_MSG_JA={
+  'Select a pre-install stock backup. A maintenance snapshot cannot restore stock.':'導入前の純正バックアップ（pre-install-stock）を選択してください。導入後のメンテナンスバックアップからは純正復元できません。',
+  'Select a valid backup folder containing manifest.json.':'manifest.json を含む有効なバックアップフォルダーを選択してください。',
+  'The backup folder already exists. Choose a new folder.':'指定したバックアップフォルダーはすでに存在します。新しいフォルダー名を指定してください。',
+  'Choose an existing parent folder for the new backup':'新しいバックアップの保存先には、存在する親フォルダーを指定してください。',
+  'Choose a backup folder':'バックアップフォルダーを指定してください。',
+  'Choose a valid image path':'有効なイメージファイルのパスを指定してください。',
+  'Select the image again':'イメージファイルを選び直してください。',
+  'Choose a supported stock partition':'対応している純正パーティションを選択してください。',
+  'Invalid image size for the selected partition':'選択したパーティションに対してイメージのサイズが不正です。',
+  'The image changed while checking it; select it again':'確認中にイメージファイルが変更されました。ファイルを選び直してください。',
+  'Choose an image and verify its trusted SHA-256 first':'イメージを選択し、必要に応じて SHA-256 を確認してください。',
+  'Cannot overwrite the confirmed recovery slot':'保護対象として選択した復旧スロットには書き込めません。別の領域または復旧スロットを選択してください。',
+  'Select a backup and confirm the healthy recovery slot':'バックアップフォルダーと保護する正常な復旧スロットを選択してください。',
+  'Supply exactly the selected images':'選択した対象に必要なイメージファイルをすべて指定してください。',
+  'Supply each image and its trusted SHA-256':'各イメージファイルと有効な SHA-256 を指定してください。',
+  'Confirm that stock Slot A is a working independent recovery path':'純正 Slot A が独立した復旧経路として機能することを確認し、チェックを入れてください。',
+  'Slot A repair requires a verified Slot B backup':'Slot A からの修復には、検証済みの Slot B バックアップが必要です。',
+  'Expected the Slot A recovery shell':'Slot A の復旧シェルでの実行が必要です。',
+  'Select a Slot B recovery backup':'検証済みの Slot B 復旧用バックアップを選択してください。',
+  'Preview both loader versions before applying':'更新を実行する前に「現在の起動ローダーを確認」でローダーを比較してください。',
+  'Review the live plan before confirming':'確認チェックを入れる前に「実機で事前確認を実行」を行ってください。',
+  'Run a live preview with these inputs in this session':'現在の入力内容で「実機で事前確認を実行」をやり直してください。',
+  'Inspect boot control before confirming':'確認前に端末を再検査して起動制御（BCAB）の状態を取得してください。',
+  'Inspect FOTA or review a live plan first':'現在の FOTA 状態を確認するか、実機で事前確認を実行してください。',
+  'Check a stock device first':'先に純正状態の端末を接続・検査してください。',
+  'Check the device first':'先に端末を接続・検査してください。',
+  'Inspect qualified stock Slot B and review boot-slot separately':'条件を満たす純正 Slot B 端末を検査してください。起動制御の調整が必要な場合は「起動スロットを変更」で別途確認してください。',
+  'Slot B boot-control profile is not qualified. Review boot-slot separately.':'Slot B の起動制御状態が初回導入の条件を満たしていません。「起動スロットを変更」で別途確認してください。',
+  'Boot state changed since inspection. Inspect again before confirming.':'検査後から起動状態が変化しています。再検査してから確認してください。',
+  'FOTA state changed since confirmation. Inspect again.':'確認後から FOTA 状態が変化しています。再検査してください。',
+  'Device or inputs changed. Review the live plan again.':'端末の状態または入力内容が変化しました。実機で事前確認をやり直してください。',
+  'Plan changed. Review it again before confirming.':'実行プランが変化しました。内容を確認し直してから再度チェックしてください。',
+  'Confirm this exact operation before continuing':'この操作の確認期限が切れたか無効です。再度確認チェックを入れてください。',
+  'Wait for the current operation to finish':'別の操作が実行中です。完了するまでお待ちください。',
+  'Waiting was stopped before connecting':'接続待機を中止しました。',
+  'Timed out waiting for stock startup; power-cycle the router and try again':'端末の起動検出がタイムアウトしました。電源ケーブルを抜き差ししてやり直してください。',
+  'Device response deadline expired':'端末からの応答がタイムアウトしました。',
+  'No changes to confirm':'変更点がないため実行不要です。',
+  'Select the PC Ethernet IPv4 address':'PC の有線 LAN IPv4 アドレスを選択してください。',
+  'Use a specific PC Ethernet IPv4 address':'PC の有線 LAN に割り当てた具体的な IPv4 アドレスを指定してください。',
+  'Enter an IPv4 address':'有効な IPv4 アドレスを入力してください。',
+  'Select a UART port':'UART ポートを選択してください。',
+  'Select a serial terminal device':'有効なシリアル（UART）デバイスを選択してください。',
+  'A stock device is required':'初回インストールには純正状態の端末が必要です。',
+  'A stock layout without an existing loader is required':'起動ローダー未導入の純正パーティション構成が必要です。',
+  'Unsupported Slot A firmware':'対応していない Slot A ファームウェアです。',
+  'A new stock backup is required':'新しい純正バックアップの作成が必要です。',
+  'Complete a new backup in this folder first':'先にこのフォルダーへ新しいバックアップを完了してください。',
+  'An attached operation cannot be interrupted':'端末と接続済みの処理は中断できません。',
+  'invalid standard backup manifest':'標準バックアップの manifest.json が不正です。',
+  'invalid backup metadata':'バックアップのメタデータ（manifest.json）が不正です。',
+  'backup metadata integrity failure':'バックアップのメタデータ整合性チェック（SHA256SUMS）に失敗しました。',
+  'backup payload or prefix differs':'バックアップデータの整合性チェックに失敗しました。',
+  'backup GPT or protection records differ':'バックアップの GPT または保護領域の記録が一致しません。',
+  'backup type or identity differs':'バックアップの種別または端末情報が一致しません。',
+  'device/PC stream digest differs':'端末と PC 間の転送データ照合（SHA-256）に失敗しました。',
+  'BCAB changed since planning':'計画作成後に起動制御（BCAB）が変化しました。',
+  'GPT changed since planning':'計画作成後にパーティションテーブル（GPT）が変化しました。',
+  'BCAB readback differs from plan':'起動制御（BCAB）の書き込み後の照合結果が計画と一致しませんでした。'
+};
+
+function localizeBackendMessage(raw){
+  const text=String(raw||'');
+  if(lang!=='ja'||!text)return {text,translated:false};
+  if(Object.prototype.hasOwnProperty.call(ERR_MSG_JA,text)){
+    return {text:ERR_MSG_JA[text],translated:true};
+  }
+  return {text,translated:false};
+}
+
+function localizeRecoveryHints(f,isWriteUncertain){
+  const rawHint=String(f.recovery_hint||f.recovery||'').trim();
+  const hints=[];
+  let rawDiffers=false;
+  if(isWriteUncertain){
+    hints.push(t('err_write_uncertain_guide'));
+    if(lang==='ja'){
+      if(f.last_write&&f.last_write.operation==='loader-update')hints.push(t('err_hint_loader_p39'));
+      else if(f.last_write&&['p25','p26','p38','p39','p44','p45'].includes(f.last_write.target))hints.push(t('err_hint_keep_slot'));
+      if(f.last_write&&f.last_write.target==='GPT')hints.push(t('err_hint_gpt_compare'));
+      if(rawHint)rawDiffers=true;
+    }else if(rawHint&&rawHint!==t('err_write_uncertain_guide')){
+      hints.push(rawHint);
+    }
+    return {hints,rawDiffers};
+  }
+  if(!rawHint)return {hints,rawDiffers};
+  if(lang==='ja'){
+    if(rawHint==='Correct the cause and inspect again before retrying.'){
+      hints.push(t('err_hint_default'));
+      rawDiffers=true;
+    }else if(rawHint==='Keep power on and preserve the original backup. Do not reboot or start rollback.'){
+      hints.push(t('err_hint_gpt_keep'));
+      rawDiffers=true;
+    }else if(rawHint==='Keep power on and preserve the original backup. Do not reboot or start rollback. Compare both GPT copies. If inconsistent, use dedicated GPT recovery.'){
+      hints.push(t('err_hint_gpt_keep')+' '+t('err_hint_gpt_compare'));
+      rawDiffers=true;
+    }else{
+      hints.push(rawHint);
+    }
+  }else{
+    hints.push(rawHint);
+  }
+  return {hints,rawDiffers};
+}
+
 function showErr(e){
+  lastShownErr=e;
   const box=$('alert');
   box.replaceChildren();
   const f=e&&e.failure;
   if(f&&typeof f==='object'){
-    const catKey='err_cat_'+(f.category||'device_error');
+    const isWriteUncertain=f.code==='write_uncertain'||f.category==='write_or_readback_failed'||f.retryable===false;
+    const catKey='err_cat_'+(f.category||(isWriteUncertain?'write_or_readback_failed':'device_error'));
     const head=I18N[lang][catKey]?t(catKey):f.category;
     if(head)box.append(el('div',{className:'alert-head',textContent:head}));
-    box.append(el('div',{className:'alert-msg',textContent:f.message||e.message||String(e)}));
-    const hintText=f.code==='write_uncertain'?t('err_write_uncertain_guide'):(f.recovery_hint||f.recovery||'');
-    if(hintText)box.append(el('div',{className:'alert-hint',textContent:hintText}));
-    if(f.recovery_hint&&f.recovery_hint!==hintText)
-      box.append(el('div',{className:'alert-hint',textContent:f.recovery_hint}));
+    const rawMsg=f.message||e.message||String(e);
+    const locMsg=localizeBackendMessage(rawMsg);
+    box.append(el('div',{className:'alert-msg',textContent:locMsg.text}));
+    const {hints,rawDiffers}=localizeRecoveryHints(f,isWriteUncertain);
+    for(const h of hints){
+      if(h)box.append(el('div',{className:'alert-hint',textContent:h}));
+    }
     if(f.last_write){
       const describe=w=>w.target+(w.offset!=null?' +'+w.offset+' ('+w.length+' B)':'');
       const lines=[t('err_last_op_lbl')+': '+f.last_write.operation+' '+describe(f.last_write)];
@@ -74,19 +207,40 @@ function showErr(e){
       box.append(el('div',{className:'alert-hint',textContent:lines.join('\n')}));
     }
     const ctx=e.context||lastRunContext;
-    if(ctx&&(f.code==='write_uncertain'||ctx.backupPath||ctx.lastStage)){
+    if(ctx&&(isWriteUncertain||ctx.backupPath||ctx.lastStage)){
       const details=[];
       if(ctx.targetLabel)details.push(t('err_last_op_lbl')+': '+ctx.targetLabel);
       if(ctx.lastStage)details.push(t('err_last_stage_lbl')+': '+ctx.lastStage+(ctx.lastTarget?' ('+ctx.lastTarget+')':''));
       if(ctx.backupPath)details.push(t('err_backup_path_lbl')+': '+ctx.backupPath);
       if(details.length)box.append(el('div',{className:'alert-hint',textContent:details.join('\n')}));
     }
+    if(lang==='ja'&&(locMsg.translated||rawDiffers)){
+      const rawLines=[];
+      if(f.code)rawLines.push('code: '+f.code+(f.category?' ('+f.category+')':''));
+      if(rawMsg)rawLines.push('message: '+rawMsg);
+      const rawHint=f.recovery_hint||f.recovery||'';
+      if(rawHint)rawLines.push('recovery_hint: '+rawHint);
+      if(rawLines.length){
+        box.append(el('details',{className:'alert-tech'},
+          el('summary',{textContent:t('err_raw_details')}),
+          el('div',{className:'tech-mono',textContent:rawLines.join('\n')})
+        ));
+      }
+    }
   }else{
-    box.textContent=e&&e.message?e.message:String(e);
+    const rawMsg=e&&e.message?e.message:String(e);
+    const locMsg=localizeBackendMessage(rawMsg);
+    box.append(el('div',{className:'alert-msg',textContent:locMsg.text}));
+    if(lang==='ja'&&locMsg.translated){
+      box.append(el('details',{className:'alert-tech'},
+        el('summary',{textContent:t('err_raw_details')}),
+        el('div',{className:'tech-mono',textContent:rawMsg})
+      ));
+    }
   }
   box.hidden=false;
 }
-function clearErr(){const box=$('alert');box.hidden=true;box.replaceChildren()}
+function clearErr(){lastShownErr=null;const box=$('alert');box.hidden=true;box.replaceChildren()}
 function size(b){if(b<1024)return b+' B';if(b<1048576)return (b/1024).toFixed(1)+' KiB';return b>=1073741824?(b/1073741824).toFixed(2)+' GiB':(b/1048576).toFixed(b%1048576?1:0)+' MiB'}
 function inspection(){return inspectStale?null:(config?.snapshot?.inspection||null)}
 function fotaSnapshot(){return inspectStale?null:(config?.snapshot?.fota||null)}
@@ -120,9 +274,95 @@ function connParams(){
 
 async function poll(id,action,opts){
   let bootStart=null;
+  let waitPowerCount=0;
+  let sawProbing=false;
+  let lastProgSig='';
+  let prevTargetKey='';
+  let prevBytes=0;
   const isPreview=!!(opts&&opts.preview);
   const isDryRun=!!(opts&&opts.dryRun);
   const isStatus=!!(opts&&opts.statusOnly);
+
+  function fmtBytes(b){
+    if(typeof b!=='number'||!Number.isFinite(b)||b<0)return '';
+    if(b<1024)return Math.round(b)+' B';
+    if(b<1048576)return (b/1024).toFixed(1)+' KiB';
+    return (b/1048576).toFixed(1)+' MiB';
+  }
+  function fmtPair(done,total){
+    if(typeof total==='number'&&Number.isFinite(total)&&total>0){
+      if(total>=1048576)return (done/1048576).toFixed(1)+' / '+(total/1048576).toFixed(1)+' MiB';
+      if(total>=1024)return (done/1024).toFixed(1)+' / '+(total/1024).toFixed(1)+' KiB';
+      return Math.round(done)+' / '+Math.round(total)+' B';
+    }
+    const single=fmtBytes(done);
+    return single?single+' '+t('prog_unknown_total'):'';
+  }
+  function hideProgress(){
+    const wrap=$('run-progress-wrap');
+    if(wrap)wrap.hidden=true;
+    lastProgSig='';
+  }
+  function updateProgressUI(job,activeWork){
+    const wrap=$('run-progress-wrap');
+    if(!wrap)return;
+    const p=job.progress;
+    const finishing=job.phase==='finishing';
+    if(!activeWork||(!p&&!finishing)){
+      wrap.hidden=true;
+      lastProgSig='';
+      return;
+    }
+    const stage=finishing?'finishing':String(p?.stage||'');
+    const target=finishing?'':String(p?.target||'');
+    const hasBytes=typeof p?.bytes==='number'&&Number.isFinite(p.bytes)&&p.bytes>=0;
+    const hasTotal=typeof p?.total==='number'&&Number.isFinite(p.total)&&p.total>0;
+    const targetKey=stage+':'+target;
+    if(targetKey!==prevTargetKey){
+      prevTargetKey=targetKey;
+      prevBytes=0;
+    }
+    const bytes=hasBytes?p.bytes:0;
+    if(hasBytes)prevBytes=bytes;
+    const total=hasTotal?p.total:0;
+    const isRead=stage==='read'||stage==='boot-read';
+    const isVerifyStage=finishing||stage==='hash'||stage==='readback'||(isRead&&hasTotal&&bytes>=total&&job.status==='running');
+    const pct=hasTotal&&hasBytes?Math.min(100,Math.max(0,Math.floor(bytes/total*100))):null;
+    const sig=[typeof lang==='string'?lang:'',stage,target,hasBytes?bytes:-1,hasTotal?total:-1,isVerifyStage?1:0,job.status].join('|');
+    if(sig===lastProgSig&&!wrap.hidden)return;
+    lastProgSig=sig;
+
+    const scopeEl=$('run-progress-scope');
+    const pctEl=$('run-progress-pct');
+    const barEl=$('run-progress-bar');
+    const tgtEl=$('run-progress-target');
+    const bytesEl=$('run-progress-bytes');
+
+    wrap.hidden=false;
+    if(scopeEl)scopeEl.textContent=t(isVerifyStage?'prog_scope_verify':'prog_scope_area');
+    if(pctEl)pctEl.textContent=pct!==null?(pct+'%'):'';
+    if(barEl){
+      if(pct!==null&&!finishing&&stage!=='hash'&&stage!=='readback'){
+        barEl.value=pct;
+        if(typeof barEl.setAttribute==='function')barEl.setAttribute('value',String(pct));
+      }else if(typeof barEl.removeAttribute==='function'){
+        barEl.removeAttribute('value');
+      }
+    }
+    let stageLabel='';
+    if(finishing){
+      stageLabel=t('prog_stage_finishing');
+    }else if(isRead&&hasTotal&&bytes>=total&&job.status==='running'){
+      stageLabel=(target?target+' — ':'')+t('prog_stage_received_verifying');
+    }else{
+      const stageMap={read:'prog_stage_read','boot-read':'prog_stage_boot_read',hash:'prog_stage_hash',write:'prog_stage_write',readback:'prog_stage_readback'};
+      const lbl=stageMap[stage]?t(stageMap[stage]):stage;
+      stageLabel=lbl+(target?': '+target:'');
+    }
+    if(tgtEl)tgtEl.textContent=stageLabel;
+    if(bytesEl)bytesEl.textContent=hasBytes&&!finishing?fmtPair(bytes,total):'';
+  }
+
   try{
     for(;;){
       let job;
@@ -138,8 +378,13 @@ async function poll(id,action,opts){
       }
       $('reconnecting').hidden=true;
       currentJob=job;
-      for(const ev of job.events){
-        cursor=Math.max(cursor,ev.sequence);
+      for(const ev of (job.events||[])){
+        if(typeof ev.sequence==='number'&&ev.sequence<=cursor)continue;
+        if(typeof ev.sequence==='number')cursor=ev.sequence;
+        if(ev.kind==='phase'){
+          if(ev.phase==='probing')sawProbing=true;
+          if(ev.phase==='wait_power')waitPowerCount++;
+        }
       }
       $('manual-cmd-box').hidden=!job.bootstrap;
       if(job.bootstrap)$('bootstrap').value=job.bootstrap;
@@ -168,45 +413,54 @@ async function poll(id,action,opts){
           return li;
         }));
       }
-      if(action==='inspect'||isPreview||isDryRun||isStatus){
-        const booting=job.phase==='booting'||job.phase==='running'||job.phase==='finishing';
-        $('run-spinner').hidden=!booting;
-        if(action==='inspect'){
-          $('run-title').textContent=t(booting?'booting_title':'connecting');
-          $('run-sub').textContent=t(booting?'booting_hint':'connecting_hint');
-        }else if(booting){
-          $('run-title').textContent=t(isPreview?'preview_running_title':'running_title');
-          $('run-sub').textContent=t(isPreview?'preview_running_sub':'do_not_turn_off');
-        }else{
-          $('run-title').textContent=t('connecting');
-          $('run-sub').textContent=t('connecting_hint');
-        }
-        if(booting){
-          if(!bootStart)bootStart=Date.now();
-          const sec=Math.floor((Date.now()-bootStart)/1000);
-          const stg=job.progress&&job.progress.stage?' · '+job.progress.stage+(job.progress.target?' ('+job.progress.target+')':''):'';
-          $('progress-label').textContent=sec+t('elapsed_unit')+stg;
-        }else{
-          $('progress-label').textContent='';
-        }
+      const needsPowerCycle=job.phase==='wait_power'&&(sawProbing||waitPowerCount>=2);
+      const waitingManual=job.phase==='waiting';
+      const activeWork=job.phase==='booting'||job.phase==='running'||job.phase==='finishing';
+      const checkingDevice=!activeWork&&!needsPowerCycle&&!waitingManual&&job.status==='running';
+
+      if(checkingDevice){
+        $('run-spinner').hidden=false;
+        $('run-title').textContent=t('checking_device_title');
+        $('run-sub').textContent=t('checking_device_hint');
+        $('progress-label').textContent='';
+        hideProgress();
+      }else if(needsPowerCycle){
+        $('run-spinner').hidden=true;
+        $('run-title').textContent=t('connecting');
+        $('run-sub').textContent=t('connecting_hint');
+        $('progress-label').textContent='';
+        hideProgress();
+      }else if(waitingManual){
+        $('run-spinner').hidden=false;
+        $('run-title').textContent=t('waiting_manual_title');
+        $('run-sub').textContent=t('waiting_manual_hint');
+        $('progress-label').textContent='';
+        hideProgress();
       }else{
-        const waiting=job.phase==='wait_power'||job.phase==='waiting';
-        $('run-spinner').hidden=waiting;
-        if(waiting){
-          $('run-title').textContent=t('connecting');
-          $('run-sub').textContent=t('connecting_hint');
-          $('progress-label').textContent='';
-        }else{
-          $('run-title').textContent=t(action==='setup'?'installing_title':'running_title');
+        $('run-spinner').hidden=false;
+        if(action==='inspect'){
+          $('run-title').textContent=t('booting_title');
+          $('run-sub').textContent=t('booting_hint');
+        }else if(isPreview){
+          $('run-title').textContent=t('preview_running_title');
+          $('run-sub').textContent=t('preview_running_sub');
+        }else if(action==='setup'){
+          $('run-title').textContent=t('installing_title');
           $('run-sub').textContent=t('do_not_turn_off');
-          if(!bootStart)bootStart=Date.now();
-          const sec=Math.floor((Date.now()-bootStart)/1000);
-          const stg=job.progress&&job.progress.stage?' · '+job.progress.stage+(job.progress.target?' ('+job.progress.target+')':''):'';
-          $('progress-label').textContent=sec+t('elapsed_unit')+stg;
+        }else{
+          $('run-title').textContent=t('running_title');
+          $('run-sub').textContent=t('do_not_turn_off');
         }
+        if(!bootStart)bootStart=Date.now();
+        const sec=Math.floor((Date.now()-bootStart)/1000);
+        const stg=job.progress&&job.progress.stage?' · '+job.progress.stage+(job.progress.target?' ('+job.progress.target+')':''):'';
+        $('progress-label').textContent=sec+t('elapsed_unit')+stg;
+        updateProgressUI(job,activeWork);
       }
+
       if(job.status==='complete'||job.status==='failed'){
         busy=false;
+        hideProgress();
         $('run-cancel-wrap').hidden=true;
         if(isPreview||isDryRun||isStatus){
           await loadConfig();
@@ -264,7 +518,7 @@ async function poll(id,action,opts){
       }
       await new Promise(r=>setTimeout(r,450));
     }
-  }catch(e){$('reconnecting').hidden=true;$('run-cancel-wrap').hidden=true;busy=false;renderView();showErr(e)}
+  }catch(e){hideProgress();$('reconnecting').hidden=true;$('run-cancel-wrap').hidden=true;busy=false;renderView();showErr(e)}
 }
 
 // A path edit, even before Check is pressed, supersedes every earlier request
@@ -356,7 +610,7 @@ function applyFolderPath(target,picked,modeKind,prefix,onChange){
   const sep=picked.includes('\\')?'\\':'/';
   const finalPath=modeKind==='existing'?picked:picked.replace(/[\\/]+$/,'')+sep+makeFolderStamp(prefix);
   const input=typeof target==='string'?$(target):target;
-  if(input)input.value=finalPath;
+  if(input){input.value=finalPath;input.title=finalPath}
   if(typeof onChange==='function')onChange(finalPath);
   syncButtons();
 }

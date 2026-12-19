@@ -120,6 +120,10 @@
               <input type="text" id="image-local-path" autocomplete="off" spellcheck="false">
               <button type="button" id="btn-check-local-image" data-i18n="check_path"></button>
             </div>
+            <div class="path-bar" id="image-local-path-bar" hidden>
+              <code class="path-full" id="image-local-path-full"></code>
+              <button type="button" class="link-btn" id="image-local-path-copy" data-i18n="copy_path"></button>
+            </div>
           </div>
           <div class="field">
             <label data-i18n="computed"></label>
@@ -190,6 +194,10 @@
             <input type="text" id="backup" autocomplete="off">
             <button type="button" id="browse" data-i18n="browse"></button>
           </div>
+          <div class="path-bar" id="backup-path-bar" hidden>
+            <code class="path-full" id="backup-path-full"></code>
+            <button type="button" class="link-btn" id="backup-path-copy" data-i18n="copy_path"></button>
+          </div>
         </div>
         <p class="info-note" data-i18n="backup_scope_note"></p>
         <div class="field mt8">
@@ -253,6 +261,18 @@
         <textarea id="bootstrap" readonly rows="4" spellcheck="false"></textarea>
         <div class="btn-row mt10">
           <button type="button" class="primary" id="copy" data-i18n="copy"></button>
+        </div>
+      </div>
+
+      <div id="run-progress-wrap" class="run-progress" hidden>
+        <div class="run-progress-head">
+          <span id="run-progress-scope" class="run-progress-scope"></span>
+          <span id="run-progress-pct" class="run-progress-pct"></span>
+        </div>
+        <progress id="run-progress-bar" max="100" value="0"></progress>
+        <div class="run-progress-meta">
+          <span id="run-progress-target"></span>
+          <span id="run-progress-bytes"></span>
         </div>
       </div>
 

@@ -1085,6 +1085,458 @@ async function testLoaderVersions() {
   console.log('PASS JA/EN loader inspection, missing and malformed metadata, comparison and stale preview reset');
 }
 
+async function testNeutralInitialConnectionState() {
+  for (const language of ['ja', 'en']) {
+    const labels = text[language];
+    const powerHint = labels.connecting_hint;
+    const checkTitle = labels.checking_device_title;
+
+    // A. Already in Early Shell: preflight -> single wait_power (probe) -> booting -> complete
+    // Must NEVER flash power-cycle instructions at any point.
+    {
+      const seen = [];
+      let pollIdx = 0;
+      const frames = [
+        { status: 'running', phase: 'preflight', events: [{ sequence: 1, kind: 'phase', phase: 'preflight' }], bootstrap: '', can_cancel: false },
+        { status: 'running', phase: 'wait_power', events: [{ sequence: 2, kind: 'phase', phase: 'wait_power' }], bootstrap: '', can_cancel: true },
+        { status: 'running', phase: 'booting', events: [{ sequence: 3, kind: 'phase', phase: 'booting' }], bootstrap: '', can_cancel: true },
+        { status: 'complete', phase: 'complete', events: [{ sequence: 4, kind: 'complete' }], bootstrap: '', can_cancel: false, result: {} },
+      ];
+      const { context, doc } = createHarness(async (url, method) => {
+        if (url === '/api/config') return { body: { addresses: [{ address: '192.168.3.250', interface: 'eth0' }], roots: [], snapshot: null, backup_done: null, active_job: null } };
+        if (url === '/api/serial-ports') return { body: { ports: ['/dev/ttyUSB0'] } };
+        if (url === '/api/jobs' && method === 'POST') {
+          seen.push({ at: 'startJobUI', title: doc.getElementById('run-title').textContent, sub: doc.getElementById('run-sub').textContent });
+          return { status: 202, body: { id: 'job-already-es' } };
+        }
+        if (url.startsWith('/api/jobs/')) {
+          if (pollIdx > 0) seen.push({ at: 'after-' + (pollIdx - 1), title: doc.getElementById('run-title').textContent, sub: doc.getElementById('run-sub').textContent });
+          return { body: frames[Math.min(pollIdx++, frames.length - 1)] };
+        }
+        return { body: {} };
+      }, { autoTick: true });
+      await flush();
+      doc.getElementById('lang-' + language).onclick();
+      await vm.runInContext("startJobUI('inspect', { listen: '192.168.3.250', uart: '/dev/ttyUSB0' }, null)", context);
+      await flush();
+      assert.equal(seen[0].title, checkTitle, `Initial title must be neutral in ${language}`);
+      assert.equal(seen[1].title, checkTitle, `Preflight title must be neutral in ${language}`);
+      assert.equal(seen[2].title, checkTitle, `First wait_power (probe) must stay neutral in ${language}`);
+      assert.equal(seen[3].title, labels.booting_title, `Booting phase must transition directly to booting in ${language}`);
+      for (const s of seen) {
+        assert.ok(!s.sub.includes(powerHint), `Power-cycle hint must never flash for already-connected Early Shell (${language}): ${s.at}`);
+      }
+    }
+
+    // B. Power-cycle genuinely required: preflight -> wait_power (probe) -> wait_power (acquire_early_shell) -> booting -> complete
+    {
+      const seen = [];
+      let pollIdx = 0;
+      const frames = [
+        { status: 'running', phase: 'preflight', events: [{ sequence: 1, kind: 'phase', phase: 'preflight' }], bootstrap: '', can_cancel: false },
+        { status: 'running', phase: 'wait_power', events: [{ sequence: 2, kind: 'phase', phase: 'wait_power' }], bootstrap: '', can_cancel: true },
+        { status: 'running', phase: 'wait_power', events: [{ sequence: 3, kind: 'phase', phase: 'wait_power' }], bootstrap: '', can_cancel: true },
+        { status: 'running', phase: 'booting', events: [{ sequence: 4, kind: 'phase', phase: 'booting' }], bootstrap: '', can_cancel: true },
+        { status: 'complete', phase: 'complete', events: [{ sequence: 5, kind: 'complete' }], bootstrap: '', can_cancel: false, result: {} },
+      ];
+      const { context, doc } = createHarness(async (url, method) => {
+        if (url === '/api/config') return { body: { addresses: [{ address: '192.168.3.250', interface: 'eth0' }], roots: [], snapshot: null, backup_done: null, active_job: null } };
+        if (url === '/api/serial-ports') return { body: { ports: ['/dev/ttyUSB0'] } };
+        if (url === '/api/jobs' && method === 'POST') return { status: 202, body: { id: 'job-power' } };
+        if (url.startsWith('/api/jobs/')) {
+          if (pollIdx > 0) seen.push({ at: pollIdx - 1, title: doc.getElementById('run-title').textContent, sub: doc.getElementById('run-sub').textContent });
+          return { body: frames[Math.min(pollIdx++, frames.length - 1)] };
+        }
+        return { body: {} };
+      }, { autoTick: true });
+      await flush();
+      doc.getElementById('lang-' + language).onclick();
+      await vm.runInContext("startJobUI('inspect', { listen: '192.168.3.250', uart: '/dev/ttyUSB0' }, null)", context);
+      await flush();
+      assert.equal(seen[0].title, checkTitle);
+      assert.equal(seen[1].title, checkTitle);
+      assert.equal(seen[2].title, labels.connecting, `Second wait_power must show power-cycle prompt in ${language}`);
+      assert.equal(seen[2].sub, powerHint);
+      assert.equal(seen[3].title, labels.booting_title);
+    }
+
+    // C. Manual mode (phase === 'waiting'): shows manual bootstrap prompt, never power-cycle
+    {
+      const seen = [];
+      let pollIdx = 0;
+      const frames = [
+        { status: 'running', phase: 'waiting', events: [{ sequence: 1, kind: 'phase', phase: 'waiting' }], bootstrap: '( curl ... )', can_cancel: true },
+        { status: 'complete', phase: 'complete', events: [{ sequence: 2, kind: 'complete' }], bootstrap: '', can_cancel: false, result: {} },
+      ];
+      const { context, doc } = createHarness(async (url, method) => {
+        if (url === '/api/config') return { body: { addresses: [{ address: '192.168.3.250', interface: 'eth0' }], roots: [], snapshot: null, backup_done: null, active_job: null } };
+        if (url === '/api/serial-ports') return { body: { ports: [] } };
+        if (url === '/api/jobs' && method === 'POST') return { status: 202, body: { id: 'job-manual' } };
+        if (url.startsWith('/api/jobs/')) {
+          if (pollIdx > 0) seen.push({ title: doc.getElementById('run-title').textContent, sub: doc.getElementById('run-sub').textContent, boxHidden: doc.getElementById('manual-cmd-box').hidden });
+          return { body: frames[Math.min(pollIdx++, frames.length - 1)] };
+        }
+        return { body: {} };
+      }, { autoTick: true });
+      await flush();
+      doc.getElementById('lang-' + language).onclick();
+      await vm.runInContext("startJobUI('inspect', { listen: '192.168.3.250' }, null)", context);
+      await flush();
+      assert.equal(seen[0].title, labels.waiting_manual_title);
+      assert.equal(seen[0].boxHidden, false);
+      assert.ok(!seen[0].sub.includes(powerHint));
+    }
+  }
+  console.log('PASS Neutral initial connection state, zero power-cycle flash on Early Shell, real power-cycle prompt, and manual waiting');
+}
+
+async function testBackupProgressAndCompletion() {
+  for (const language of ['ja', 'en']) {
+    const labels = text[language];
+    const snapshots = [];
+    let pollIdx = 0;
+    const MiB = 1048576;
+    const frames = [
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p26', bytes: 32 * MiB, total: 64 * MiB }, events: [{ sequence: 1, kind: 'progress' }], bootstrap: '' },
+      // Duplicate throttled event
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p26', bytes: 32 * MiB, total: 64 * MiB }, events: [], bootstrap: '' },
+      // Target switch to p43
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 128 * MiB, total: 512 * MiB }, events: [{ sequence: 2, kind: 'progress' }], bootstrap: '' },
+      // Retry (bytes reset lower on same target)
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 16 * MiB, total: 512 * MiB }, events: [{ sequence: 3, kind: 'progress' }], bootstrap: '' },
+      // Unknown total
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 24 * MiB, total: 0 }, events: [{ sequence: 4, kind: 'progress' }], bootstrap: '' },
+      // 100% received while still running -> verifying/saving, NOT succeeded yet
+      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 512 * MiB, total: 512 * MiB }, events: [{ sequence: 5, kind: 'progress' }], bootstrap: '' },
+      // Finishing phase
+      { status: 'running', phase: 'finishing', progress: { stage: 'read', target: 'p43', bytes: 512 * MiB, total: 512 * MiB }, events: [{ sequence: 6, kind: 'phase', phase: 'finishing' }], bootstrap: '' },
+      // Complete
+      { status: 'complete', phase: 'complete', events: [{ sequence: 7, kind: 'complete' }], bootstrap: '', result: { files: 46, kind: 'maintenance-snapshot' } },
+    ];
+    const savedPath = '/Users/example/backups/air6/very-long-backup-folder-name-20261219';
+    const { context, doc } = createHarness(async (url, method) => {
+      if (url === '/api/config') return { body: { addresses: [{ address: '192.168.3.250', interface: 'eth0' }], roots: [], snapshot: null, backup_done: savedPath, active_job: null } };
+      if (url === '/api/serial-ports') return { body: { ports: ['/dev/ttyUSB0'] } };
+      if (url === '/api/jobs' && method === 'POST') return { status: 202, body: { id: 'job-bk' } };
+      if (url.startsWith('/api/jobs/')) {
+        if (pollIdx > 0) {
+          snapshots.push({
+            idx: pollIdx - 1,
+            hidden: doc.getElementById('run-progress-wrap').hidden,
+            scope: doc.getElementById('run-progress-scope').textContent,
+            pct: doc.getElementById('run-progress-pct').textContent,
+            target: doc.getElementById('run-progress-target').textContent,
+            bytes: doc.getElementById('run-progress-bytes').textContent,
+            doneHidden: doc.getElementById('step-done').hidden,
+          });
+        }
+        return { body: frames[Math.min(pollIdx++, frames.length - 1)] };
+      }
+      return { body: {} };
+    }, { autoTick: true });
+    await flush();
+    doc.getElementById('lang-' + language).onclick();
+    vm.runInContext("mode='recovery';step=3", context);
+    await vm.runInContext(`startJobUI('backup', { listen: '192.168.3.250', backup: ${JSON.stringify(savedPath)} }, null)`, context);
+    await flush();
+
+    // p26 50%
+    assert.equal(snapshots[0].hidden, false);
+    assert.equal(snapshots[0].scope, labels.prog_scope_area);
+    assert.equal(snapshots[0].pct, '50%');
+    assert.ok(snapshots[0].target.includes('p26'));
+    assert.equal(snapshots[0].bytes, '32.0 / 64.0 MiB');
+    // target switch p43 25%
+    assert.equal(snapshots[2].pct, '25%');
+    assert.ok(snapshots[2].target.includes('p43'));
+    assert.equal(snapshots[2].bytes, '128.0 / 512.0 MiB');
+    // retry drops back cleanly
+    assert.equal(snapshots[3].pct, '3%');
+    assert.equal(snapshots[3].bytes, '16.0 / 512.0 MiB');
+    // unknown total clears % and shows unknown-total text
+    assert.equal(snapshots[4].pct, '');
+    assert.ok(snapshots[4].bytes.includes('24.0 MiB'));
+    assert.ok(snapshots[4].bytes.includes(labels.prog_unknown_total));
+    // 100% received != succeeded
+    assert.equal(snapshots[5].pct, '100%');
+    assert.equal(snapshots[5].scope, labels.prog_scope_verify);
+    assert.ok(snapshots[5].target.includes(labels.prog_stage_received_verifying));
+    assert.equal(snapshots[5].doneHidden, true);
+    // finishing
+    assert.equal(snapshots[6].scope, labels.prog_scope_verify);
+    assert.equal(snapshots[6].target, labels.prog_stage_finishing);
+    assert.equal(snapshots[6].doneHidden, true);
+    // complete: progress hidden, done screen shows saved path, omits compressed size since API didn't provide it
+    assert.equal(doc.getElementById('run-progress-wrap').hidden, true);
+    assert.equal(doc.getElementById('step-done').hidden, false);
+    const doneTxt = doc.getElementById('done-extra').textContent;
+    assert.ok(doneTxt.includes(savedPath), 'Done screen must show saved backup path');
+    assert.ok(doneTxt.includes('46'));
+    assert.ok(!doneTxt.includes(labels.result_compressed_size), 'Must not fabricate compressed size when API omits it');
+  }
+  console.log('PASS Backup progress UI (current area, switch, retry, unknown total, 100% verifying vs complete, saved path)');
+}
+
+async function testLoaderPolishEmptyDetailsAndLongPaths() {
+  const sha = 'f'.repeat(64);
+  for (const language of ['ja', 'en']) {
+    const labels = text[language];
+    let copied = '';
+    const { context, doc } = createHarness(async (url, method) => {
+      if (url === '/api/config') {
+        return {
+          body: {
+            bundled_loader_version: '1.1.0',
+            addresses: [{ address: '192.168.3.250', interface: 'eth0' }],
+            roots: [],
+            snapshot: {
+              inspection: {
+                state: 'installed', layout_kind: 'openwrt_46', slot: 'b', stock: '1.01.46',
+                overlay: { installed: true, loader_version_status: 'available', loader_version: '1.1.0' },
+                boot_control: {
+                  booted_slot: 'b', preferred_slot: 'b', supported: true,
+                  a: { priority: 14, retry: 0, success: 1 }, b: { priority: 15, retry: 0, success: 1 },
+                  cold: { path: 'openwrt_if_loader_and_payload_valid', preferred_retry: 0 },
+                  warm: { path: 'openwrt_if_loader_and_payload_valid', preferred_retry: 1 },
+                  openwrt_action: 'none',
+                },
+              },
+            },
+            backup_done: null, active_job: null,
+          },
+        };
+      }
+      if (url === '/api/serial-ports') return { body: { ports: ['/dev/ttyUSB0'] } };
+      if (url === '/api/jobs' && method === 'POST') return { status: 202, body: { id: 'job-ldr' } };
+      if (url.startsWith('/api/jobs/')) {
+        return {
+          body: {
+            status: 'complete', phase: 'complete', events: [{ sequence: 1, kind: 'complete' }], bootstrap: '',
+            result: { current_version: '1.1.0', target_version: '1.1.0', current_sha256: sha, target_sha256: sha, add: [], replace: [], remove: [], status: 'preview' },
+          },
+        };
+      }
+      return { body: {} };
+    }, { autoTick: true });
+    context.navigator.clipboard.writeText = async v => { copied = v; };
+    await flush();
+    doc.getElementById('lang-' + language).onclick();
+    doc.getElementById('go-recovery').onclick();
+    vm.runInContext("openActionView('loader-update')", context);
+    await flush();
+
+    // Empty tech details must be hidden before any plan exists
+    assert.equal(doc.getElementById('act-tech-wrap').hidden, true, `Empty tech details must be hidden (${language})`);
+
+    // Run same-version loader check
+    const checkBtn = doc.getElementById('act-mount').querySelectorAll('button').find(b => b.textContent === labels.loader_check_btn);
+    await checkBtn.onclick();
+    await flush();
+
+    const mountText = doc.getElementById('act-mount').textContent;
+    const count = mountText.split(labels.loader_same_note).length - 1;
+    assert.equal(count, 1, `loader_same_note must appear exactly ONCE in ${language}, got ${count}`);
+    assert.equal(doc.getElementById('act-noop').hidden, true);
+    assert.equal(doc.getElementById('act-preview-wrap').hidden, true);
+    assert.equal(doc.getElementById('act-tech-wrap').hidden, true);
+    assert.equal(doc.getElementById('act-check').disabled, true);
+    assert.equal(doc.getElementById('act-run').disabled, true);
+    assert.equal(doc.getElementById('act-mount').querySelectorAll('input[type=text]').length, 0, 'No old-loader backup input');
+
+    // Long path view + copy on backup action
+    vm.runInContext("openActionView('backup')", context);
+    await flush();
+    const longPath = '/Users/example/Documents/AirTerminal6/Backups/2026-12-19/pre-install-stock-very-long-path-segment';
+    const inp = doc.getElementById('act-mount').querySelectorAll('input').find(i => i.type === 'text');
+    inp.value = longPath;
+    inp.oninput({ target: inp });
+    await flush();
+    assert.equal(inp.title, longPath);
+    const pathBar = doc.getElementById('act-mount').querySelector('.path-bar');
+    assert.equal(pathBar.hidden, false);
+    assert.equal(pathBar.querySelector('.path-full').textContent, longPath);
+    await pathBar.querySelector('button').onclick();
+    assert.equal(copied, longPath);
+  }
+  console.log('PASS Loader same-version single notice, hidden empty tech details, and long path view/copy');
+}
+
+async function testJapaneseErrorLocalizationAndRollbackRejection() {
+  let planMode = 'ok';
+  let confirmCalls = 0;
+  const { context, doc } = createHarness(async (url, method, reqBody) => {
+    if (url === '/api/config') {
+      return {
+        body: {
+          addresses: [{ address: '192.168.3.250', interface: 'eth0' }],
+          roots: [],
+          snapshot: {
+            inspection: {
+              state: 'installed', layout_kind: 'openwrt_46', slot: 'b', stock: '1.01.46',
+              partitions: { 43: { start: 1464384, size: 1048576 }, 44: { size: 65536 }, 45: { size: 1048576 }, 46: { size: 4055040 } },
+              boot_control: {
+                booted_slot: 'b', preferred_slot: 'b', supported: true,
+                a: { priority: 14, retry: 0, success: 1 }, b: { priority: 15, retry: 0, success: 1 },
+                cold: { path: 'openwrt_if_loader_and_payload_valid', preferred_retry: 0 },
+                warm: { path: 'openwrt_if_loader_and_payload_valid', preferred_retry: 1 },
+                openwrt_action: 'none',
+              },
+            },
+          },
+          backup_done: null, active_job: null,
+        },
+      };
+    }
+    if (url === '/api/serial-ports') return { body: { ports: ['/dev/ttyUSB0'] } };
+    if (url === '/api/plan' && reqBody.action === 'rollback') {
+      if (planMode === 'snapshot') {
+        return {
+          status: 400,
+          body: {
+            error: 'Select a pre-install stock backup. A maintenance snapshot cannot restore stock.',
+            failure: {
+              code: 'input',
+              category: 'invalid_input',
+              message: 'Select a pre-install stock backup. A maintenance snapshot cannot restore stock.',
+              recovery_hint: 'Correct the cause and inspect again before retrying.',
+              retryable: true,
+            },
+          },
+        };
+      }
+      if (planMode === 'missing_manifest') {
+        return {
+          status: 400,
+          body: {
+            error: 'Select a valid backup folder containing manifest.json.',
+            failure: {
+              code: 'input',
+              category: 'invalid_input',
+              message: 'Select a valid backup folder containing manifest.json.',
+              recovery_hint: 'Correct the cause and inspect again before retrying.',
+              retryable: true,
+            },
+          },
+        };
+      }
+      if (planMode === 'other_input') {
+        return {
+          status: 400,
+          body: {
+            error: 'Unrecognized custom input constraint 9876',
+            failure: {
+              code: 'input',
+              category: 'invalid_input',
+              message: 'Unrecognized custom input constraint 9876',
+              recovery_hint: 'Correct the cause and inspect again before retrying.',
+              retryable: true,
+            },
+          },
+        };
+      }
+      return {
+        body: {
+          action: 'rollback', enabled: true, live_plan_required: false,
+          changes: ['p39 overlay', 'GPT', 'p43'], warnings: ['P46_WILL_BE_ERASED_IF_PRESENT'],
+          power_warning: true, plan_digest: '7'.repeat(64),
+        },
+      };
+    }
+    if (url === '/api/confirm' && reqBody.action === 'rollback') {
+      confirmCalls++;
+      return { body: { confirmation: 'rb-tok-' + confirmCalls, expires_in: 120, plan: { action: 'rollback', plan_digest: '7'.repeat(64) } } };
+    }
+    return { body: {} };
+  }, { autoTick: true });
+  await flush();
+
+  // Switch to Japanese UI
+  doc.getElementById('lang-ja').onclick();
+  doc.getElementById('go-recovery').onclick();
+  vm.runInContext("openActionView('rollback')", context);
+  await flush();
+
+  const inp = doc.getElementById('act-mount').querySelectorAll('input').find(i => i.type === 'text');
+  const setPath = async (val) => {
+    inp.value = val;
+    inp.oninput({ target: inp });
+    await flush();
+  };
+
+  // 1. Valid pre-install stock backup -> plan succeeds, confirm enables run
+  planMode = 'ok';
+  await setPath('/tmp/valid-pre-install-stock');
+  assert.equal(doc.getElementById('act-error').hidden, true);
+  assert.equal(doc.getElementById('act-check').disabled, false);
+  assert.equal(doc.getElementById('act-preview-btn').disabled, false);
+  doc.getElementById('act-check').checked = true;
+  await doc.getElementById('act-check').onchange();
+  await flush();
+  assert.equal(doc.getElementById('act-run').disabled, false);
+  assert.ok(vm.runInContext('actState.pendingConfirm', context));
+
+  // 2. Maintenance snapshot rejected by /api/plan -> clears prior plan & confirmation, disables execution, shows natural JA + raw details
+  planMode = 'snapshot';
+  await setPath('/tmp/maint-snapshot');
+  assert.equal(vm.runInContext('actState.staticPlan', context), null);
+  assert.equal(vm.runInContext('actState.pendingConfirm', context), null);
+  assert.equal(doc.getElementById('act-check').checked, false);
+  assert.equal(doc.getElementById('act-check').disabled, true);
+  assert.equal(doc.getElementById('act-run').disabled, true);
+  assert.equal(doc.getElementById('act-preview-btn').disabled, true);
+  assert.equal(doc.getElementById('act-error').hidden, false);
+  const errSnap = doc.getElementById('act-error').textContent;
+  assert.ok(errSnap.includes('導入前の純正バックアップ（pre-install-stock）を選択してください'));
+  assert.ok(errSnap.includes('Select a pre-install stock backup. A maintenance snapshot cannot restore stock.'), 'Raw EN text must be preserved in technical details');
+
+  // 3. Missing manifest.json rejected -> localized JA + disabled
+  planMode = 'missing_manifest';
+  await setPath('/tmp/empty-dir');
+  assert.equal(doc.getElementById('act-check').disabled, true);
+  assert.equal(doc.getElementById('act-run').disabled, true);
+  assert.ok(doc.getElementById('act-error').textContent.includes('manifest.json を含む有効なバックアップフォルダーを選択してください'));
+
+  // 4. Other unknown input error with failure.code="input" -> must NOT be mislabeled as wrong backup kind; preserve raw message
+  planMode = 'other_input';
+  await setPath('/tmp/other-bad');
+  assert.equal(doc.getElementById('act-check').disabled, true);
+  assert.equal(doc.getElementById('act-run').disabled, true);
+  const errOther = doc.getElementById('act-error').textContent;
+  assert.ok(errOther.includes('Unrecognized custom input constraint 9876'));
+  assert.ok(!errOther.includes('pre-install-stock'), 'Must not blindly label all input errors as wrong backup kind');
+
+  // 5. Re-select valid pre-install backup -> recovers cleanly
+  planMode = 'ok';
+  await setPath('/tmp/valid-pre-install-stock-2');
+  assert.equal(doc.getElementById('act-error').hidden, true);
+  assert.equal(doc.getElementById('act-check').disabled, false);
+  assert.equal(doc.getElementById('act-preview-btn').disabled, false);
+  doc.getElementById('act-check').checked = true;
+  await doc.getElementById('act-check').onchange();
+  await flush();
+  assert.equal(doc.getElementById('act-run').disabled, false);
+
+  // 6. JA showErr for write_uncertain and unknown error
+  vm.runInContext(`showErr(Object.assign(Error('Device response deadline expired'), {
+    failure: {
+      code: 'write_uncertain',
+      category: 'write_or_readback_failed',
+      message: 'Device response deadline expired',
+      recovery_hint: 'Write outcome unknown. Keep power on and preserve the original backup. Check both air6-boot and .air6-update on p39.',
+      last_write: { operation: 'loader-update', target: 'p39' },
+      retryable: false
+    }
+  }))`, context);
+  const jaUncertain = doc.getElementById('alert').textContent;
+  assert.ok(jaUncertain.includes('書き込み状態が不明です'));
+  assert.ok(jaUncertain.includes('端末からの応答がタイムアウトしました'));
+  assert.ok(jaUncertain.includes('盲目的な再試行'));
+  assert.ok(jaUncertain.includes('.air6-update'));
+  assert.ok(jaUncertain.includes('Device response deadline expired'), 'Raw message preserved in details');
+
+  console.log('PASS JA error localization, write_uncertain guidance, rollback /api/plan rejection clearing, and re-selection recovery');
+}
+
 async function main() {
   await testLoaderVersions();
   await testExpectedHashes();
@@ -1095,5 +1547,9 @@ async function main() {
   await testWizardSixStepsAndLoaderDryRun();
   await testBrowserReconnectActiveJob();
   await testCodexReviewHardening();
+  await testNeutralInitialConnectionState();
+  await testBackupProgressAndCompletion();
+  await testLoaderPolishEmptyDetailsAndLongPaths();
+  await testJapaneseErrorLocalizationAndRollbackRejection();
 }
 main().catch(err => { console.error(err); process.exitCode = 1; });

@@ -103,6 +103,7 @@ const checkWizardImage=bindImageInput('openwrt',$('file'),$('image-local-path'),
     image=info;
     if(!info)invalidateSetupReview();
     $('drop-label').textContent=info?name:t('drop');
+    syncPathBar($('image-local-path'),$('image-local-path-bar'),$('image-local-path-full'));
     renderHash();renderStorage();
   });
 
@@ -203,7 +204,7 @@ function confirmSetupModal(params,review){
     $('confirm-sub').textContent=t('confirm_sub');
     renderImpactList('confirm-impact',setupImpactData(params,review.plan));
     renderWarnings('confirm-warnings',review.plan?.warnings||[]);
-    $('confirm-tech').textContent=formatPlanTech(review.plan,[
+    const techText=formatPlanTech(review.plan,[
       'Execution order: backup -> '+(params.prevent_updates?'fota -> ':'')+'install -> slot',
       'Backup: '+params.backup,
       'Layout: '+(params.p45_sectors===null?'3 partitions':'4 partitions'),
@@ -212,6 +213,8 @@ function confirmSetupModal(params,review){
       'Image SHA-256: '+params.sha256.slice(0,16)+'...',
       t('verify_sha_lbl')+': '+t($('trusted').value.trim()?'verify_matched_local':'verify_computed_only')
     ]);
+    $('confirm-tech').textContent=techText;
+    $('confirm-tech-wrap').hidden=!techText.trim();
     $('confirm-tech-wrap').open=false;
     $('confirm-power').hidden=!review.plan?.power_warning;
     $('confirm-check').checked=false;
@@ -261,12 +264,13 @@ async function startJobUI(action,params,confirmation,opts){
   $('run-cancel-wrap').hidden=true;
   $('setup-checklist').hidden=action!=='setup';
   $('manual-cmd-box').hidden=true;
+  if($('run-progress-wrap'))$('run-progress-wrap').hidden=true;
   $('progress-label').textContent='';
   const isPreview=!!(opts&&opts.preview);
   const isDryRun=!!(opts&&opts.dryRun);
-  $('run-spinner').hidden=action==='inspect';
-  $('run-title').textContent=t(action==='inspect'?'connecting':isPreview?'preview_running_title':action==='setup'?'installing_title':'running_title');
-  $('run-sub').textContent=t(action==='inspect'?'connecting_hint':isPreview?'preview_running_sub':'do_not_turn_off');
+  $('run-spinner').hidden=false;
+  $('run-title').textContent=t('checking_device_title');
+  $('run-sub').textContent=t('checking_device_hint');
   if(action==='setup')step=6;
   else if(mode==='recovery'&&action!=='inspect'&&!isPreview&&!isDryRun&&!(opts&&opts.statusOnly))step=4;
   renderView();
@@ -311,9 +315,20 @@ function renderDoneExtra(action,job){
   box.replaceChildren();
   const r=job&&job.result;
 
+  const buildPathDd=pathStr=>el('dd',{className:'path-dd'},
+    el('code',{className:'path-full',textContent:pathStr}),
+    el('button',{type:'button',className:'link-btn',textContent:t('copy_path'),onclick:()=>copyText(pathStr,'path_copied')})
+  );
+
   if(action==='setup'){
+    const savedPath=config?.backup_done||lastRunContext?.backupPath||'';
+    if(savedPath){
+      box.append(el('dl',{className:'summary-dl'},
+        el('dt',{textContent:t('result_backup_path')}),buildPathDd(savedPath)
+      ));
+    }
     box.append(
-      el('p',{className:'info-note',textContent:t('done_backup_keep')}),
+      el('p',{className:'info-note'+(savedPath?' mt12':''),textContent:t('done_backup_keep')}),
       el('p',{className:'notice',textContent:t('done_recovery_note')})
     );
     return;
@@ -323,10 +338,18 @@ function renderDoneExtra(action,job){
   let hasRows=false;
   if(action==='backup'&&r){
     hasRows=true;
+    const savedPath=r.path||config?.backup_done||lastRunContext?.backupPath||'';
+    if(savedPath){
+      dl.append(el('dt',{textContent:t('result_backup_path')}),buildPathDd(savedPath));
+    }
     dl.append(
       el('dt',{textContent:t('result_files')}),el('dd',{textContent:String(r.files??'-')}),
       el('dt',{textContent:t('result_kind')}),el('dd',{textContent:r.kind==='pre-install-stock'?t('result_kind_stock'):t('result_kind_snapshot')})
     );
+    const compBytes=typeof r.stored_bytes==='number'?r.stored_bytes:(typeof r.total_bytes==='number'?r.total_bytes:null);
+    if(compBytes!==null&&Number.isFinite(compBytes)&&compBytes>=0){
+      dl.append(el('dt',{textContent:t('result_compressed_size')}),el('dd',{textContent:size(compBytes)}));
+    }
   }
   if(action==='fota'&&r){
     hasRows=true;

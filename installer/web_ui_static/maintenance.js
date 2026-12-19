@@ -76,6 +76,7 @@ const actState={
   livePlan:null,
   livePlanKey:'',
   planError:'',
+  planLoading:false,
   pendingConfirm:null,
   confirmTimer:null,
   confirmReq:0,
@@ -160,6 +161,7 @@ function openActionView(id){
   invalidateActionConfirm(false);
   actState.staticPlan=null;
   actState.planError='';
+  actState.planLoading=false;
   syncActionDefaults(id);
   step=3;
   renderView();
@@ -454,6 +456,7 @@ async function fetchActionPlan(id){
   actState.planError='';
   const ready=checkActionReadyForPlan(id);
   actState.staticPlan=null;
+  actState.planLoading=!!ready.ok;
   updateActionDynamic(id);
   if(!ready.ok)return;
   const params=buildActionParams(id,false);
@@ -462,22 +465,33 @@ async function fetchActionPlan(id){
     if(req!==actState.planReq)return;
     actState.staticPlan=res;
     actState.planError='';
+    actState.planLoading=false;
   }catch(e){
     if(req!==actState.planReq)return;
+    invalidateActionConfirm(false);
     actState.staticPlan=null;
-    actState.planError=e.message||String(e);
+    actState.planLoading=false;
+    actState.planError=(e&&e.failure&&e.failure.message)||e.message||String(e);
   }
   updateActionDynamic(id);
 }
 
 function buildFolderField(labelText,value,modeKind,prefix,onChange,hintText){
-  const input=el('input',{type:'text',value:value||'',autocomplete:'off',placeholder:t('backup_placeholder'),oninput:e=>{
+  const pathCode=el('code',{className:'path-full',textContent:String(value||'').trim()});
+  const pathCopyBtn=el('button',{type:'button',className:'link-btn',textContent:t('copy_path'),onclick:()=>copyText(input.value.trim(),'path_copied')});
+  const pathBar=el('div',{className:'path-bar',hidden:!String(value||'').trim()},pathCode,pathCopyBtn);
+  const input=el('input',{type:'text',value:value||'',title:value||'',autocomplete:'off',placeholder:t('backup_placeholder'),oninput:e=>{
+    syncPathBar(input,pathBar,pathCode);
     onChange(e.target.value);
   }});
-  const btn=el('button',{type:'button',textContent:t('browse'),onclick:()=>openFolders(input,modeKind,prefix,val=>onChange(val))});
+  const btn=el('button',{type:'button',textContent:t('browse'),onclick:()=>openFolders(input,modeKind,prefix,val=>{
+    syncPathBar(input,pathBar,pathCode);
+    onChange(val);
+  })});
   return el('div',{className:'field'},
     el('label',{textContent:labelText}),
     el('div',{className:'inline'},input,btn),
+    pathBar,
     hintText?el('p',{className:'hint',textContent:hintText}):null
   );
 }
@@ -501,10 +515,16 @@ function buildImagePicker(target,entry,onUpdate){
   };
   const fileIn=el('input',{type:'file',accept:stock?'.bin,.img,application/octet-stream':'.bin,application/octet-stream'});
   const drop=el('div',{className:'drop'},dropLabel,el('strong',{textContent:t('choose_file')}),fileIn);
-  const pathIn=el('input',{type:'text',value:entry.path||'',autocomplete:'off',spellcheck:false});
+  const pathIn=el('input',{type:'text',value:entry.path||'',title:entry.path||'',autocomplete:'off',spellcheck:false});
+  const pathCode=el('code',{className:'path-full',textContent:String(entry.path||'').trim()});
+  const pathBar=el('div',{className:'path-bar',hidden:!String(entry.path||'').trim()},
+    pathCode,
+    el('button',{type:'button',className:'link-btn',textContent:t('copy_path'),onclick:()=>copyText(pathIn.value.trim(),'path_copied')})
+  );
   const check=bindImageInput(target,fileIn,pathIn,drop,prog,(info,path,name)=>{
     entry.info=info;
     entry.path=path;
+    syncPathBar(pathIn,pathBar,pathCode);
     dropLabel.textContent=info?name+' ('+size(info.bytes)+')':prompt;
     syncPartHash();
     onUpdate();
@@ -521,7 +541,8 @@ function buildImagePicker(target,entry,onUpdate){
     drop,prog,
     el('div',{className:'field'},
       el('label',{textContent:t('or_local_path')}),
-      el('div',{className:'inline'},pathIn,pathBtn)
+      el('div',{className:'inline'},pathIn,pathBtn),
+      pathBar
     ),
     el('div',{className:'field'},
       el('label',{textContent:t('computed')}),
@@ -822,7 +843,13 @@ function updateActionDynamic(id){
     extraTech.push('OpenWrt image: '+(actState.reflashImage.name||'sysupgrade.bin')+' | SHA-256: '+actState.reflashImage.sha256);
   }
   const tech=$('act-tech');
-  if(tech)tech.textContent=formatPlanTech(planObj,extraTech);
+  const techWrap=$('act-tech-wrap');
+  const techText=formatPlanTech(planObj,extraTech);
+  if(tech)tech.textContent=techText;
+  if(techWrap){
+    techWrap.hidden=!techText.trim();
+    if(!techText.trim())techWrap.open=false;
+  }
 
   // Verification box (reflash & image-write)
   const verMount=$('act-verify-mount');
@@ -891,16 +918,28 @@ function updateActionDynamic(id){
   }
 
   const errEl=$('act-error');
-  const errMsg=actState.planError||(!ready.ok&&!ready.noop?ready.reason:'');
+  const rawErr=actState.planError||(!ready.ok&&!ready.noop?ready.reason:'');
   if(errEl){
-    errEl.hidden=!errMsg;
-    errEl.textContent=errMsg;
+    errEl.replaceChildren();
+    errEl.hidden=!rawErr;
+    if(rawErr){
+      const loc=actState.planError?localizeBackendMessage(rawErr):{text:rawErr,translated:false};
+      errEl.append(el('div',{textContent:loc.text}));
+      if(lang==='ja'&&loc.translated){
+        errEl.append(el('details',{className:'alert-tech'},
+          el('summary',{textContent:t('err_raw_details')}),
+          el('div',{className:'tech-mono',textContent:rawErr})
+        ));
+      }
+    }
   }
 
+  const inlineNoopShown=(id==='loader-update'&&ready.noop)||(id==='fota'&&ready.noop);
   const noopEl=$('act-noop');
   if(noopEl){
-    noopEl.hidden=!noopBlocked||!noopMsg;
-    noopEl.textContent=noopMsg;
+    const hideNoop=!noopBlocked||!noopMsg||inlineNoopShown;
+    noopEl.hidden=hideNoop;
+    noopEl.textContent=hideNoop?'':noopMsg;
   }
 
   // Live preview bar
@@ -908,10 +947,10 @@ function updateActionDynamic(id){
   const previewBadge=$('act-preview-badge');
   const previewNote=$('act-preview-note');
   if(previewBtn){
-    const supportsPreview=!meta.readOnly&&!(id==='loader-update'&&!loaderComparison());
+    const supportsPreview=!meta.readOnly&&!(id==='loader-update'&&(!loaderComparison()||noopBlocked));
     const wrap=$('act-preview-wrap');
     if(wrap)wrap.hidden=!supportsPreview;
-    previewBtn.disabled=busy||!ready.ok||noopBlocked;
+    previewBtn.disabled=busy||!ready.ok||noopBlocked||!!rawErr||(actState.planLoading&&!hasLive);
     if(previewBadge)previewBadge.hidden=!hasLive;
     if(previewNote){
       previewNote.hidden=!needLive||hasLive;
@@ -923,12 +962,12 @@ function updateActionDynamic(id){
   const pWarn=$('act-warn');
   if(pWarn){
     const showPow=planObj?!!planObj.power_warning:!meta.readOnly&&id!=='boot-slot'&&id!=='fota';
-    pWarn.hidden=!showPow||noopBlocked||!!errMsg;
+    pWarn.hidden=!showPow||noopBlocked||!!rawErr;
   }
 
   // Confirmation checkbox & Run button
-  const imageAction=id==='image-write'||id==='reflash';
-  const canConfirm=ready.ok&&(!imageAction||!!planObj)&&!noopBlocked&&!errMsg&&(!needLive||hasLive);
+  const planRequired=id==='image-write'||id==='reflash'||id==='rollback';
+  const canConfirm=ready.ok&&(!planRequired||!!planObj)&&!noopBlocked&&!rawErr&&(!needLive||hasLive);
   const chk=$('act-check');
   if(chk){
     chk.disabled=busy||!canConfirm;
@@ -1121,7 +1160,7 @@ function renderActionView(){
       el('p',{id:'act-preview-note',className:'hint mt8',hidden:true})
     ),
     el('div',{id:'act-part-status'}),
-    el('p',{id:'act-error',className:'field-error',role:'alert',hidden:true}),
+    el('div',{id:'act-error',className:'field-error',role:'alert',hidden:true}),
     el('p',{id:'act-noop',className:'info-note mt12',hidden:true})
   );
   mount.append(setupSec);
