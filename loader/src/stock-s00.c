@@ -117,7 +117,7 @@ static int boot_control(void)
 	if (strcmp(dev, actual) || pread(misc_fd, control, sizeof(control), 2048) != sizeof(control)) return -1;
 	expected[18] = control[18];
 	if (memcmp(control, expected, sizeof(control))) { error("unsupported Stock B boot control"); return -1; }
-	if (control[18] > 1) {
+	if (control[18] > 2) {
 		error("Stock B retry count indicates an unfinished boot; continuing stock startup"); return -1;
 	}
 	return 0;

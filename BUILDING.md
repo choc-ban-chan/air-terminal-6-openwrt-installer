@@ -24,7 +24,7 @@ Rather than replacing the bootloader or relying on vendor signing keys, this pro
 Power On
   │
   ▼
-LK Bootloader (verified boot, increments Slot B retry counter)
+Preloader (increments retry on warm restart) → LK (verified boot)
   │
   ▼
 Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39)
@@ -32,7 +32,7 @@ Stock Slot B Kernel (Linux 5.4.238, root=/dev/mmcblk0p39)
   ▼
 /etc/rc.d/S00-air6-openwrt ──▶ /usr/libexec/air6-autoboot ──▶ air6-stock-s00
   │
-  ├─ Check fails / retry > 1 ──▶ Exit cleanly (Stock Slot B boots normally)
+  ├─ Check fails / retry > 2 ──▶ Exit cleanly (Stock Slot B boots normally)
   │
   ▼ (All checks pass)
 Read FIT from p44 (openwrt_kernel) ──▶ Extract Image + DTB into tmpfs
@@ -50,7 +50,7 @@ Remount stock FS read-only ──▶ Arm 31 s watchdog ──▶ Retire stock HW
 OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
   │
   ▼
-/etc/init.d/bootcount (START=99) ──▶ Clear Slot B retry counter (1 -> 0)
+/etc/init.d/bootcount (START=99) ──▶ Clear Slot B retry counter (1 or 2 -> 0)
 ```
 
 ### Step-by-step handoff sequence
@@ -65,7 +65,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    - Stock Slot B identity (`/etc/knos-config/INPUT_VERSION == 1.01.46`, `/proc/sys/kernel/osrelease == 5.4.238`, PID 1 is `procd`, stock kernel cmdline).
    - Internal eMMC `mmcblk0` GPT layout: exactly one `openwrt_kernel` and one `openwrt_rootfs` partition, both 4 KiB-aligned, non-overlapping, and inside the original `user_data` window (`LBA [1464384, 7667648)`).
    - Neither OpenWrt partition is mounted or in use.
-   - `p1` (`misc`) BCAB record shows Slot B is preferred and `b_retry <= 1`.
+   - `p1` (`misc`) BCAB record shows Slot B is preferred and `b_retry <= 2`.
 
    If any check fails, `air6-stock-s00` exits without modifying hardware, allowing stock Slot B to boot normally.
 
@@ -100,7 +100,7 @@ OpenWrt Kernel (mounts p45 openwrt_rootfs via PARTUUID)
    See [Hardware handoff](#hardware-handoff) for the order and failure checks.
 
 7. **OpenWrt boot completion (`START=99` `bootcount`)**  
-   Once OpenWrt finishes booting userspace, `/etc/init.d/bootcount` locates `misc` on `mmcblk0`, validates the BCAB header, and clears only Slot B's retry byte (`1 -> 0`) with `fsync` and readback verification.
+   Once OpenWrt finishes booting userspace, `/etc/init.d/bootcount` locates `misc` on `mmcblk0`, validates the BCAB header, and clears only Slot B's retry byte (`1 or 2 -> 0`) with `fsync` and readback verification.
 
 ### Hardware handoff
 
@@ -163,27 +163,25 @@ Each slot tracks three fields: `priority`, `retry`, and `success`.
 | Field | Normal Stock B / OpenWrt | Purpose |
 |---|---|---|
 | `priority` | Slot B = `15`, Slot A = `14` | Higher priority slot boots next |
-| `retry` | `0` (clean) → `1` (booting) → `2` (fallback) | Incremented by LK before Linux starts; Slot B retry byte is at `misc` offset `2066` |
+| `retry` | `0` (clean) → `1` (booting) → `2` (retry) → `3` (fallback) | Incremented on warm restart; Slot B retry byte is at `misc` offset `2066` |
 | `success` | `1` | Marks the slot as bootable |
 
 ### How fallback works
 
 1. **Normal OpenWrt boot**  
-   - Before starting Linux, LK increments Slot B's `retry` from `0` to `1`.
-   - `air6-stock-s00` sees `b_retry == 1` (`<= 1`) and proceeds with `kexec`.
-   - OpenWrt boots cleanly and `START=99` `bootcount` resets `b_retry` back to `0`.
+   - A cold power-on can leave the counter at 0. A warm restart normally increments it to 1.
+   - S00 accepts 0 through 2 if all other checks pass. OpenWrt clears the counter at START=99.
 
-2. **Failed OpenWrt boot (automatic fallback to Stock B)**  
-   - If OpenWrt hangs, panics, or loses power before `START=99` runs, `b_retry` stays at `1` (and the 31 s hardware watchdog reboots the device if it hung).
-   - On the next boot, LK increments `b_retry` from `1` to `2`.
-   - `air6-stock-s00` sees `b_retry > 1`, skips `kexec`, and lets **stock Slot B** boot normally.
-   - When stock Slot B finishes booting, stock firmware resets `b_retry` to `0`, so the next power cycle will attempt OpenWrt again.
+2. **Failsafe and incomplete boots**
+   - Failsafe skips START=99. After warm entry at 1, a warm restart reaches 2 and can boot OpenWrt again.
+   - If neither attempt completes, the next increment reaches 3. S00 skips kexec and lets stock B start. An abnormal boot reason can stop handoff earlier.
+   - Successful stock B startup clears the counter. Repeated power cycles may not increment it.
 
 3. **Stock Slot B failure (A/B hardware fallback)**  
    - Because Slot A and the stock bootloaders are never modified, if Slot B itself ever fails to boot, LK's native A/B fallback switches to **Slot A**.
 
 4. **Maintenance shell & reflash re-arming**  
-   - Entering the stock early shell (`init=/bin/sh`) also causes LK to increment `b_retry` without `START=99` clearing it.
+   - Warm entry into the stock early shell (`init=/bin/sh`) can also consume a retry without clearing it.
    - After `device-reflash` verifies the new FIT, rootfs, and unchanged GPT, the installer explicitly runs Slot B selection (`b_priority=15`, `b_retry=0`) so the next boot starts the newly flashed OpenWrt image directly.
 
 ---

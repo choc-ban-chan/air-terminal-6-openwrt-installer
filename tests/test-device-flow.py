@@ -473,10 +473,10 @@ def main(args):
         if p46_reference is not None:
             assert flow.installer.digest(f'{loop}p46') == p46_reference
     original_load_ready = flow.load_ready
-    def load_ready_with_data_check(target, env, partition):
+    def load_ready_with_data_check(target, env, partition, retry=1):
         loop = env['AIR6_FIXTURE_DISK']
         verify_p46(loop)
-        original_load_ready(target, env, partition)
+        original_load_ready(target, env, partition, retry)
         verify_p46(loop)
     original_acknowledge = flow.acknowledge
     def acknowledge_with_data_check(root, loop):

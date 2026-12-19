@@ -129,8 +129,8 @@ Select **Recovery & Maintenance** on the home screen (uses the same **Prepare â†
    The startup hook and C loader in Slot B's writable area read the kernel and DTB from `p44` (`openwrt_kernel`), verify their format and storage boundaries, and start OpenWrt via `kexec`.
    OpenWrt mounts its root filesystem from `p45` (`openwrt_rootfs`).
 3. **Automatic fallback on boot failure**  
-   LK counts Slot B boot attempts, and OpenWrt clears only Slot B's retry count once startup finishes.
-   If a previous OpenWrt boot did not complete and the retry count exceeds 1, the loader skips `kexec` and leaves stock Slot B running.
+   The preloader counts warm Slot B boot attempts, and OpenWrt clears only Slot B's retry count once startup finishes.
+   A warm restart from failsafe can return to OpenWrt at retry 2. At retry 3 or higher, the loader skips `kexec` and leaves stock Slot B running.
 
 For file paths, manual installation, and build instructions, see [BUILDING.md](BUILDING.md).
 

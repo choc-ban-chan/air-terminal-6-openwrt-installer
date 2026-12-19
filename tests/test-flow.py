@@ -297,9 +297,10 @@ def openwrt_root(work, loop, args):
 def acknowledge(root, loop):
     misc, partition = f'{loop}p1', f'{loop}p44'
     kernel_hash = installer.digest(partition)
-    for slot, filesystem in [('a', 'overlay'), ('b', 'tmpfs'), ('b', 'overlay')]:
+    for slot, filesystem, retry in [('a', 'overlay', 1), ('b', 'tmpfs', 1),
+                                    ('b', 'overlay', 1), ('b', 'overlay', 2)]:
         with open(misc, 'r+b') as stream:
-            stream.seek(2066); stream.write(b'\x01')
+            stream.seek(2066); stream.write(bytes([retry]))
         before = bytearray(read_at(misc, 0, 512 * 1024))
         put(root, '/proc/cmdline', f'bootslot={slot}\n')
         put(root, '/proc/mounts', f'{filesystem} / {filesystem} rw 0 0\n')
@@ -385,12 +386,11 @@ PREINIT
     print(f'PASS packaged fstools and preinit restored the expected configuration for {mode}', flush=True)
 
 
-def load_ready(target, env, partition):
+def load_ready(target, env, partition, retry=1):
     before = installer.digest(partition)
-    # Model the stock chain's 0 -> 1 transition on a normal subsequent boot.
     misc = str(Path(partition).with_name(Path(partition).name.rsplit('p', 1)[0] + 'p1'))
     with open(misc, 'r+b') as stream:
-        stream.seek(2066); stream.write(b'\x01')
+        stream.seek(2066); stream.write(bytes([retry]))
     control = read_at(misc, 2048, 512)
     run(target / 'air6-stock-s00', expected=2, env=env, capture=True)
     assert installer.digest(partition) == before
@@ -454,7 +454,7 @@ def main(args):
                 unused_before = unused_bytes(partition)
                 misc = f'{loop}p1'
                 control = read_at(misc, 2048, 512)
-                for field, value in ((18, 2), (18, 3), (4, 0), (8, 2), (19, 0)):
+                for field, value in ((18, 3), (18, 4), (4, 0), (8, 2), (19, 0)):
                     changed = bytearray(control); changed[field] = value
                     with open(misc, 'r+b') as stream:
                         stream.seek(2048); stream.write(changed)
@@ -466,7 +466,7 @@ def main(args):
                 with open(misc, 'r+b') as stream:
                     stream.seek(2048); stream.write(control)
                     stream.seek(2066); stream.write(b'\x01')
-                print('PASS retry 2/3 and unsupported BCAB refused without kernel or misc writes', flush=True)
+                print('PASS retry 3/4 and unsupported BCAB refused without kernel or misc writes', flush=True)
                 for failure in ('malformed', 'timeout'):
                     started = time.monotonic()
                     run(target / 'air6-stock-s00', expected=1,
@@ -533,20 +533,26 @@ def main(args):
                 # Remove only the VM-loaded image; never execute it on generic hardware.
                 run(target / 'kexec', '-c', '-u')
                 assert Path('/sys/kernel/kexec_loaded').read_text().strip() == '0'
+                # Warm failsafe skips bootcount at 1. The next warm boot sees 2.
+                shutil.rmtree(fixture)
+                fixtures(work, loop, args.kit)
+                load_ready(target, env, partition, retry=2)
+                acknowledge(root, loop)
+                assert read_at(misc, 2066, 1) == bytes([0])
+                print('PASS warm retry 1 -> 2 accepted and cleared by bootcount', flush=True)
+                # Two incomplete warm boots instead lead to stock B at 3.
                 (fixture / 'events').write_text('')
-                # Model the stock chain's next boot increment after no success
-                # notification. This does not emulate LK or a hardware reset.
-                with open(f'{loop}p1', 'r+b') as stream:
-                    stream.seek(2066); stream.write(b'\x02')
+                with open(misc, 'r+b') as stream:
+                    stream.seek(2066); stream.write(bytes([3]))
                 fallback = run(target / 'air6-stock-s00', expected=1, env=env, capture=True)
                 assert 'unfinished boot; continuing stock startup' in fallback
                 assert not (fixture / 'events').read_text()
-                print('PASS retry=2 refused before kernel mount or kexec load; stock continuation selected', flush=True)
-                acknowledge(root, loop)
+                print('PASS retry=3 refused before kernel mount or kexec load; stock continuation selected', flush=True)
+                # Model stock completion and a cold start without an increment.
                 shutil.rmtree(fixture)
                 fixtures(work, loop, args.kit)
-                load_ready(target, env, partition)
-                print('PASS Stock B loaded the same OpenWrt kernel again after packaged bootcount', flush=True)
+                load_ready(target, env, partition, retry=0)
+                print('PASS cold retry 0 accepted after simulated stock completion', flush=True)
                 disk_guid = read_at(work / 'trial.img', 512 + 56, 16)
                 original_guid = str(uuid.UUID(bytes_le=disk_guid))
                 run('sgdisk', '-U', '12345678-1234-4234-8234-123456789abc', work / 'trial.img', capture=True)
