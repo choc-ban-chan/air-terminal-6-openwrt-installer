@@ -37,7 +37,13 @@ def main(args):
             dest = identity / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(text)
+        def stock_mount(dev):
+            node = os.stat(dev + 'p39').st_rdev
+            (identity / 'proc/self/mountinfo').write_text(
+                f'1 0 {os.major(node)}:{os.minor(node)} / / ro - squashfs /dev/mmcblk0p39 ro\n')
+
         with loop(disk) as dev, Session('127.0.0.1', 0, args.agent) as session:
+            stock_mount(dev)
             with tempfile.TemporaryDirectory(prefix='air6-install.') as staging:
                 env = dict(os.environ, LD_PRELOAD=str(args.fixture), AIR6_FIXTURE_ROOT=str(identity), AIR6_FIXTURE_DISK=dev)
                 with open(work / 'agent.log', 'w+') as log:
@@ -68,6 +74,7 @@ def main(args):
                     assert process.returncode == 0 and rss < 64 * 1024
                     print(f'PASS streamed backup + restore + readback: {size} bytes; agent peak RSS {rss} KiB', flush=True)
         with loop(disk) as dev, tempfile.TemporaryDirectory(prefix='air6-install.') as staging:
+            stock_mount(dev)
             def mutate(event):
                 if event['bytes'] == MIB:
                     with open(dev + 'p43', 'r+b', buffering=0) as changed:

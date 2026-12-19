@@ -337,7 +337,7 @@ def main(args):
                 copy_image(disk, reference)
                 with flow.installer.loop(disk) as loop:
                     device_session('device-inspect', loop, work, args)
-                    for case in ('rw', 'ext4', 'overlay', 'other', 'duplicate'):
+                    for case in ('none', 'rw', 'ext4', 'overlay', 'other', 'duplicate'):
                         device_session('device-inspect', loop, work, args, expected=1, mount_case=case)
                     tail_view = work / 'mounted-overlay'
                     tail_view.mkdir()

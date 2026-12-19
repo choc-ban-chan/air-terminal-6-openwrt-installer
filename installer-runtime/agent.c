@@ -341,7 +341,6 @@ static dev_t mounted_backing(unsigned int a, unsigned int b)
 }
 struct stock_identity {
 	char stock[128], kernel[128], slot;
-	bool root_verified;
 };
 static void version_text(const char *path, char *out, size_t capacity)
 {
@@ -419,7 +418,7 @@ static void guard(struct stock_identity *identity)
 				fail("unsafe protected partition mount");
 		}
 	}
-	identity->root_verified = root_mounts == 1;
+	if (root_mounts != 1) fail("missing read-only stock root mount");
 }
 static int run(char *const args[])
 {
@@ -476,7 +475,7 @@ static void restore_part(const struct stock_identity *id, char **fields, char ac
 {
 	uint64_t part = number(fields[2]), length = number(fields[3]), size, start, sectors;
 	const char *label = NULL;
-	if (!authorized || !id->root_verified) fail("verified early root required");
+	if (!authorized) fail("verified early root required");
 	if (id->slot == 'a' && part == 38) label = "boot_b";
 	if (id->slot == 'a' && part == 39) label = "rootfs_b";
 	if (id->slot == 'b' && part == 25) label = "boot_a";
@@ -1330,7 +1329,7 @@ int main(int argc, char **argv)
 			bool qualified = identity.slot == 'b' && !strcmp(identity.stock, "1.01.46") &&
 					 !strcmp(identity.kernel, "5.4.238");
 #ifdef AIR6_RECOVERY_TEST
-			qualified |= identity.slot == 'a' && identity.root_verified;
+			qualified |= identity.slot == 'a' && !strcmp(identity.stock, "1.01.52");
 #endif
 			if (!qualified || !same_loader("kit", true))
 				fail("requires matching kit and qualified stock shell");
