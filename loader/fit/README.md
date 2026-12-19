@@ -5,6 +5,9 @@ stock loader, installer and RAM extraction utility. OpenWrt sysupgrade uses its
 common archive/image checks and does not ship this parser. Parsing uses the
 existing libfdt implementation and its retained upstream license notices.
 
+For how the persistent boot loader extracts and prepares the FIT during boot,
+see [FIT, Kernel, and DTB Preparation](../README.md#fit-kernel-and-dtb-preparation).
+
 The portable Python reader in installer/fit.py supports the same limited
 profile without requiring native host libraries. tests/test-fit-profile.py
 compares admission against independently dtc-generated inputs. Hash/signature

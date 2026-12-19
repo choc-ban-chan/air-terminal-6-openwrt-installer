@@ -1,58 +1,67 @@
 # OpenWrt Installer for SoftBank Air Terminal 6
 
-[日本語](README.ja.md) · [Technical & Build Guide](BUILDING.md) · [Sources & Licenses](PROVENANCE.md)
+[日本語](README.ja.md) · [Loader Architecture](loader/README.md) · [Build & Technical Guide](BUILDING.md) · [Sources & Licenses](PROVENANCE.md)
 
-Install and run **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBank Air Terminal 6** — without opening the case, without SP Flash Tool, and without vendor signing keys.
+Install and maintain **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBank Air Terminal 6** without opening the case, without SP Flash Tool, and without vendor signing keys.
 
-### Key Features
+> **Release status:** This documentation describes the **Installer `2.0.0` / Loader `1.1.0` candidate package** (not yet publicly released). Review [Verification Status & Limitations](#verification-status--limitations) before running any write operation.
 
-- **Boots unsigned standard OpenWrt**  
-  Keeps the stock verified boot chain intact instead of relying on leaked test keys or proprietary flash tools.
-- **Preserves stock firmware & bootloaders**  
-  Keeps the stock bootloaders, calibration data, and both read-only stock firmware slots.
-  The boot hook and loader are installed only in Slot B's writable area, and you can restore stock firmware from your backup.
-- **Standard OpenWrt upgrades after install**  
-  Use LuCI or SSH to update to images compatible with the installed loader.
-- **Guided browser wizard (+ CLI)**  
-  Automates UART setup, partitioning, backup, and recovery.
+## Before You Start
+
+You need:
+
+- **SoftBank Air Terminal 6** — First-time installation requires stock Slot B `1.01.46` (Linux `5.4.238`). Stock Slot A `1.01.52` can be used for Slot B repair under the conditions described below.
+- **Computer (macOS, Windows, or Linux)** — Python 3.9+ and a web browser. Standard library only; no `pip install` or administrator/root privileges required.
+- **USB-TTL serial adapter** (e.g., CP2104) — Wired to the **bottom micro-USB port (next to the SIM slot)**. That port carries raw TTL UART (`115200 8N1`, `D-`: RX, `D+`: TX, `GND`: GND). **Never connect a standard micro-USB cable directly between this port and a PC** — doing so may damage the router or your PC.
+- **Ethernet cable** — Connected directly from your computer to **LAN1** with no other devices on the link.
+- **OpenWrt image** — An Air Terminal 6 `sysupgrade.bin` and its expected **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers (reference OpenWrt revision: `8bb33fda0b`). Older images that depend on stock firmware tags are unsupported.
+
+## Which Backup or Action Do I Need?
+
+### Backup types
+
+| Backup type | When it is created | What it is for |
+|---|---|---|
+| **Pre-install stock backup** (`pre-install-stock`) | Before OpenWrt and the loader are installed (automatically saved by the first-time setup wizard before changing FOTA settings) | **Required to restore stock firmware.** Always keep a copy outside the installer folder. Contains device-specific calibration, MAC, and Wi-Fi credentials — **keep it private**. |
+| **Maintenance snapshot** (`maintenance-snapshot`) | After OpenWrt or the loader is already installed | Preserves current stock partitions (`gpt-front`, `gpt-back`, `boot0`, `boot1`, and `p1`–`p43` excluding `p2`) before maintenance. **Excludes OpenWrt partitions (`p44`–`p46`) and cannot be used to restore stock firmware.** |
+
+Both backup types contain 46 `.bin.gz` files plus `manifest.json` (`version: 1`) and `SHA256SUMS` (48 files total). Allow at least 4 GiB of free space for the compressed backup and another 4 GiB for temporary space during restore.
+
+### Common operations
+
+| Goal | Action to use | Notes |
+|---|---|---|
+| Install OpenWrt for the first time | **Install OpenWrt** (Web GUI) or `device-setup` | Saves a `pre-install-stock` backup before blocking stock auto-updates, splits `p43`, writes OpenWrt, installs the loader, and selects Slot B. |
+| Routine OpenWrt update (keep settings) | Standard OpenWrt `sysupgrade` (LuCI / SSH) | Leaves partitions, `p46`, and the **Slot B boot loader unchanged**. |
+| Clean reinstall (reset OpenWrt settings) | **Reinstall OpenWrt (Reset)** or `device-reflash` | Checks the installed loader, replaces `p44` and `p45`, resets OpenWrt settings. Preserves stock firmware, the loader, `p46`, and the current boot slot/retry counts. |
+| Update the Slot B boot loader | **Update Boot Loader** or `device-loader-update` | Bundled-only in `2.0.0` (no separate old-loader backup folder or `--restore-kit`). Needed after upgrading from earlier loader releases. |
+| Change next boot slot or clear retry count | **Switch Boot Slot** or `device-boot-slot` | Changes preferred slot (`a` or `b`) or resets outstanding retries without modifying OpenWrt partitions. |
 
 ---
 
-## Requirements
+## Checking Versions & Existing Installations
 
-- **SoftBank Air Terminal 6**  
-  Initial installation requires stock Slot B `1.01.46` with Linux `5.4.238`. Stock Slot A `1.01.52` can repair B under the conditions below.
-- **Computer (macOS, Windows, or Linux)**  
-  Python 3.9+ and a web browser. Uses Python's standard library only — no `pip install` and no admin/root privileges required.
-- **USB-TTL serial adapter** (e.g. CP2104)  
-  Wired to the router's **bottom micro-USB port (next to the SIM slot)**.
-  That port carries raw TTL UART (`115200 8N1`, `D-`: RX, `D+`: TX, `GND`: GND).
-  **Do not connect a standard micro-USB cable directly between this port and a PC** — doing so may damage the router or your PC.
-- **Ethernet cable**  
-  Connects your computer directly to **LAN1** (do not connect other devices on this link).
-- **OpenWrt image**  
-  Use an Air Terminal 6 **`sysupgrade.bin`** with its published **SHA-256**. Choose a build that reads USB calibration directly from eFuse and the PCIe revision from SoC registers. The reference OpenWrt revision is `8bb33fda0b`. Images that depend on firmware tags are unsupported.
+### Three places to check versions
 
-### Checking versions
+1. **Installer package (offline):** The Web GUI header displays both versions. You can also check from a terminal without connecting to the router:
+   ```sh
+   python3 installer/air6-install.py --version
+   python3 installer/air6-web-ui.py --version
+   ```
+   Both print `Air6 Installer 2.0.0 (Loader 1.1.0)`.
+2. **Stored loader in Slot B (maintenance screen / `device-inspect`):** Reads the `VERSION` file stored in Slot B's overlay (`p39`). Older loaders have no version metadata (`unversioned`), and a damaged or unexpected file may appear as `invalid` or `unreadable`. **A matching version number alone does not prove file integrity** — run the loader check in **Update Boot Loader** (or `device-loader-update --dry-run`) to compare the full SHA-256 of the installed kit.
+3. **Running loader (after OpenWrt boots):** Check `/proc/cmdline` in OpenWrt for **`air6_loader.version=1.1.0`**. This value is compiled into the loader itself and is not read from the overlay file, so it always identifies the loader that actually started the current boot.
 
-The header shows the installer and its bundled loader. Both commands print these versions offline and exit.
+### If stored and running versions differ (or no version appears)
 
-```sh
-python3 installer/air6-install.py --version
-python3 installer/air6-web-ui.py --version
-```
+- **Stored ≠ running:** The loader files in Slot B were replaced after the current boot began. Reboot OpenWrt to start using the newly stored loader.
+- **No `air6_loader.version=` in `/proc/cmdline`:** Older loaders do not record this parameter, so its absence does not tell you which earlier release is running. Use **Update Boot Loader** (or `device-loader-update --dry-run`) to inspect the full kit hash.
 
-Maintenance shows the loader stored in Slot B. Earlier kits may have no version information. Use the loader check for a full comparison before updating. A matching number alone cannot establish integrity.
+### Upgrading from earlier loaders
 
-After OpenWrt boots, look for `air6_loader.version=` in `/proc/cmdline` to identify the loader used for this boot. Replacing files on disk cannot change this value until a new boot. Its absence does not identify an earlier release. Hardware confirmation is pending.
-
-### Existing installations
-
-**Do not use a direct-reading image with the v1.0.0 loader.** Installing a new PC package or running OpenWrt `sysupgrade` leaves the loader in Slot B unchanged. LuCI and SSH upgrades skip the installer's compatibility checks.
-
-The [warm restart fix for Wi-Fi](BUILDING.md#hardware-handoff) is included in this loader. The v1.0.1 loader lacks this step.
-
-A clean reinstall requires a matching loader. The GUI and CLI can update a recognized loader separately. Stop if the installed files are unknown or damaged.
+- **Do not flash a direct-reading OpenWrt image on the `v1.0.0` loader.** Updating the PC installer or running OpenWrt `sysupgrade` does not update the loader in Slot B, and LuCI/SSH upgrades do not run installer compatibility checks.
+- The [MT7996 Wi-Fi warm-restart fix](loader/README.md#hardware-quiesce-and-handoff) is included in Loader `1.1.0` (absent in `v1.0.1`).
+- In Installer `2.0.0`, loader updates accept only the single reviewed unversioned legacy release (`PREVIOUS` in `installer/loader_update.py`) or the bundled `1.1.0` kit for re-checking. If unknown or damaged files are detected, stop immediately.
 
 ---
 
@@ -60,136 +69,105 @@ A clean reinstall requires a matching loader. The GUI and CLI can update a recog
 
 ### 1. Launch the installer
 
-- **macOS**  
-  Run **`Start Installer (macOS).command`**.
-- **Windows**  
-  Run **`Start Installer (Windows).bat`** *(requires Python 3.9+ installed)*.
-- **Linux**  
-  Run **`Start Installer (Linux).sh`** with Python 3.9+.
+Use the complete offline package (a source-only checkout lacks the built runtime).
 
-Use the complete offline package. A source-only checkout lacks the runtime.
-On macOS, check the package origin before opening it and install Python if
-the system asks for developer tools. On Windows, install the USB UART driver
-and allow the transfer only on the isolated Ethernet link. If the link is
-down and the static IPv4 address is missing, enter it manually or refresh
-after link-up. On Linux, check serial group permissions (dialout or uucp),
-ModemManager and local firewall rules.
+- **macOS:** Run **`Start Installer (macOS).command`**. Check the package origin before opening it, and install Python if prompted for developer tools.
+- **Windows:** Run **`Start Installer (Windows).bat`** (requires Python 3.9+ and the USB-UART driver; allow firewall access only on the isolated direct Ethernet link; if the link is down and the static IPv4 does not appear, enter it manually or refresh after link-up).
+- **Linux:** Run **`Start Installer (Linux).sh`** with Python 3.9+ (check `dialout`/`uucp` serial permissions, ModemManager, and local firewall rules).
 
-Keep the terminal window open while using the browser UI.  
-You can switch between **EN** and **日本語** in the top-right corner.
+Keep the terminal window open while using the browser UI. You can switch between **EN** and **日本語** in the top-right corner.
 
 ### 2. Install OpenWrt
 
-> **Note**: Never unplug power during a write.  
-> Keep your stock firmware backup in a safe place outside this folder — you need it to restore stock firmware later.
+> **Important:** Never unplug power during a write. Keep your `pre-install-stock` backup private and stored outside the installer folder.
 
-Select **Install OpenWrt** on the home screen and follow the on-screen steps:
+Select **Install OpenWrt** on the home screen and follow the guided steps:
 
-1. **Prepare**  
-   Connect your USB-TTL serial adapter to the bottom micro-USB port and connect **LAN1** directly to your computer.
-   Set your wired Ethernet adapter to a static IP (`192.168.3.250`, subnet mask `255.255.255.0`, Router/Gateway blank).
-2. **Connect**  
-   Confirm the auto-detected UART port and Ethernet IP, then click **Connect**.
-   Unplug and replug the router's power cable when prompted — the installer enters maintenance mode automatically (~90 seconds).
-3. **Image**  
-   Select your `sysupgrade.bin` and optionally paste the release SHA-256 to verify it.
-4. **Storage**  
-   Choose a partition layout (see table below).
-   You can also adjust the OpenWrt kernel (FIT) partition size if needed.
-   If stock firmware logs exceed 512 MiB, increase the stock firmware data & logs size as prompted.
-5. **Backup**  
-   Choose a new folder. Setup saves stock firmware before changing the automatic update setting. Allow 4 GiB each for the compressed backup and temporary recovery space. Keep this device-specific data private.
+1. **Prepare:** Wire the USB-TTL adapter to the bottom micro-USB port, connect **LAN1** directly to your PC, and set your Ethernet adapter to static IP `192.168.3.250`, netmask `255.255.255.0`, Gateway blank.
+2. **Connect:** Confirm the detected UART port and Ethernet IP, then click **Connect & Inspect**. Restart power only when prompted (~90 seconds to enter maintenance mode).
+3. **Image:** Choose your `sysupgrade.bin` and optionally paste its expected SHA-256.
+4. **Storage:** Pick a layout from the table below. If stock logs exceed 512 MiB, increase `p43` as prompted. You can also adjust the kernel (`p44`) size (recommended: `max(64 MiB, 1.5x FIT size)`, rounded up to 4 MiB).
+5. **Backup:** Select a **new** folder. The wizard saves a `pre-install-stock` backup **before** changing stock auto-update settings.
+6. **Install:** Review the summary and confirm. Leave power and both cables connected until **Installation complete** appears.
+7. **Done:** Unplug the USB adapter, restart the router, and switch your Ethernet adapter back to **DHCP (Automatic)**. After about 1 minute, open [http://192.168.1.1](http://192.168.1.1) (or `ssh root@192.168.1.1` if your image omits LuCI).
 
-6. **Install**  
-   Review the summary and start.
-   Keep power and both cables connected until **Installation complete** appears.
-7. **Done**  
-   Unplug the USB cable, restart the router, and set your Ethernet adapter back to **DHCP (Automatic)**.
-   After about 1 minute, open [http://192.168.1.1](http://192.168.1.1) in your browser to confirm OpenWrt is running and complete initial setup in LuCI.
-   *(If your image does not include LuCI, connect via `ssh root@192.168.1.1` instead.)*
-
-### Storage Layouts
+### Storage layouts
 
 | Partition | 4-partition (Default) | 3-partition | Purpose |
 |---|---|---|---|
-| **Stock firmware (protected)** | Unchanged | Unchanged | Stock bootloaders, Slot A & B stock firmware, calibration |
-| **Stock firmware data & logs** (`p43`) | 512 MiB *(adjustable)* | 512 MiB *(adjustable)* | Stock firmware settings & diagnostic logs |
-| **OpenWrt kernel** (`p44`) | 64 MiB recommended *(adjustable)* | 64 MiB recommended *(adjustable)* | Inline FIT containing the kernel and DTB |
-| **OpenWrt system** (`p45`) | 512 MiB | ~2.4 GiB | OpenWrt rootfs, packages, and settings |
-| **OpenWrt user storage** (`p46`) | ~1.9 GiB (ext4) | — | Separate storage preserved across `sysupgrade` |
+| **Stock firmware (protected)** | Unchanged | Unchanged | Bootloaders, Slot A & B stock firmware, calibration |
+| **Stock data & logs** (`p43`) | 512 MiB *(adjustable)* | 512 MiB *(adjustable)* | Stock firmware settings and diagnostic logs |
+| **OpenWrt kernel** (`p44`) | 64 MiB recommended *(adjustable)* | 64 MiB recommended *(adjustable)* | Inline FIT containing kernel and DTB |
+| **OpenWrt system** (`p45`) | 512 MiB | ~2.4 GiB | SquashFS rootfs, packages, and OpenWrt overlay |
+| **OpenWrt user storage** (`p46`) | ~1.9 GiB (ext4) | — | Persistent storage preserved across `sysupgrade` |
 
-Under **Adjust partition sizes**, you can check the selected FIT image size, aligned minimum, and recommended size (`max(64 MiB, 1.5x FIT size)`, rounded up to 4 MiB).  
-Normal `sysupgrade` updates do not resize partitions, so make sure future images fit within your existing partition sizes.
+Normal `sysupgrade` does not resize partitions, so make sure future images fit within your existing `p44` and `p45` sizes.
 
 ---
 
 ## Recovery & Maintenance
 
-Select **Recovery & Maintenance** on the home screen (uses the same **Prepare → Connect** steps) to:
+Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect** flow) to access all 8 actions:
 
-- **Reinstall OpenWrt**  
-  Clean-reinstall `sysupgrade.bin` and reset OpenWrt settings while keeping stock firmware and OpenWrt user storage (`p46`).
-- **Format User Storage**  
-  Erase and reformat only OpenWrt user storage (`p46`) on a 4-partition setup.
-- **Restore Stock Firmware**  
-  Remove OpenWrt and restore stock firmware from your saved backup folder.
-- **Switch Boot Slot**  
-  Switch the next boot target between **Slot A** and **Slot B**.
-- **Stock Firmware Auto-Updates**  
-  Block or allow automatic stock firmware updates on Slot A & B.
+- **Create Backup** — Saves a new backup (`pre-install-stock` on unmodified stock, or `maintenance-snapshot` after OpenWrt/loader install) and automatically verifies every file.
+- **Restore Stock Firmware** — Uses a `pre-install-stock` backup to remove OpenWrt (`p44`–`p46`) and the Slot B loader, restoring stock `p39` overlay, `p43`, GPT, and original FOTA flags (while keeping current NV partitions).
+- **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot.
+- **Update Boot Loader** — Checks the installed Slot B kit SHA-256 and updates to the bundled Loader `1.1.0` if it matches the reviewed unversioned legacy release.
+- **Reinstall OpenWrt (Reset)** — Clean-reinstalls `sysupgrade.bin` and resets OpenWrt settings while preserving stock firmware, the loader, `p46`, and boot control.
+- **Switch Boot Slot** — Changes next preferred slot (`Slot A` / `Slot B`) or resets pending retry counts.
+- **Write Compatible Image** — Writes a paired OpenWrt `sysupgrade.bin` (with Slot A recovery confirmed) or individual stock partitions with explicit per-file SHA-256s. Public builds do not verify cryptographic signatures.
+- **Stock Auto-Update (FOTA)** — Checks, blocks, or allows automatic stock firmware updates on Slots A & B.
 
----
-
-## How Booting Works & Trade-offs
-
-### How it boots unsigned OpenWrt
-
-1. **Start signed Slot B**  
-   The existing LK bootloader starts the signed stock Slot B kernel.
-2. **Load the FIT and switch kernels**  
-   The startup hook and C loader in Slot B's writable area read the kernel and DTB from `p44` (`openwrt_kernel`), verify their format and storage boundaries, and start OpenWrt via `kexec`.
-   OpenWrt mounts its root filesystem from `p45` (`openwrt_rootfs`).
-3. **Automatic fallback on boot failure**  
-   The preloader counts warm Slot B boot attempts, and OpenWrt clears only Slot B's retry count once startup finishes.
-   A warm restart from failsafe can return to OpenWrt at retry 2. At retry 3 or higher, the loader skips `kexec` and leaves stock Slot B running.
-
-For file paths, manual installation, and build instructions, see [BUILDING.md](BUILDING.md).
-
-### Trade-offs & limitations
-
-- **Slightly longer boot time (~60–65 seconds)**  
-  Startup goes through the stock firmware kernel before `kexec` launches OpenWrt.
-- **~15.4 MiB of reserved RAM cannot be reclaimed**  
-  Because OpenWrt starts via `kexec` rather than a cold boot, about 15.4 MiB (out of 2 GiB) of DMA / MDMA memory initialized by the bootloader and stock firmware stays reserved for safe hardware isolation.
-- **Part of eMMC stays reserved for stock firmware**  
-  Stock bootloaders, Slot A & B stock firmware, and stock firmware data & logs remain intact.
-  OpenWrt uses the remaining ~2.5 GiB freed by shrinking `user_data`.
-- **Stock firmware auto-updates must be blocked**  
-  If stock firmware Slot B receives a vendor OTA update, the loader in its writable area could be overwritten.
-  Blocking automatic stock firmware updates is recommended during installation.
+Formatting OpenWrt user storage (`p46`) only is available via the CLI (`device-format-data`).
 
 ---
 
-## CLI Usage (Advanced)
+## How Booting Works, Trade-offs & Recovery Mechanisms
 
-To launch the web UI with custom options (for example, without auto-opening a browser or on a fixed port):
+1. **Verified Slot B starts first** — Stock LK verifies and boots stock Slot B (`1.01.46`, Linux `5.4.238`).
+2. **`S00` checks conditions and calls `kexec`** — Before stock Wi-Fi or data services start, the loader validates the boot environment, reads the FIT from `p44`, reserves live memory, resets the MT7996 radio only if warm-retained, retires stock power domains, and starts OpenWrt (root on `p45`).
+3. **Unfinished boots fall back toward stock** — Warm restarts normally increment Slot B's `retry` counter; OpenWrt clears it at `START=99`. At `retry = 3`, `S00` skips `kexec` and leaves stock Slot B running.
+
+For the full chronological walkthrough, invariants, and developer precautions, see **[loader/README.md](loader/README.md)**.
+
+### Trade-offs
+
+- **Boot time (~60–65 seconds):** Starts stock Slot B briefly before handing off to OpenWrt via `kexec`.
+- **~15.4 MiB of live DMA memory stays reserved:** Dynamic stock MDMA RX pages (~15.4 MiB on the reference unit, in addition to fixed platform reservations) cannot be reclaimed safely across `kexec`.
+- **Stock partitions remain on eMMC:** Bootloaders, Slot A/B stock firmware, and shrunk `p43` remain intact; OpenWrt uses the ~2.5 GiB freed from `user_data`.
+- **Block stock auto-updates:** A stock OTA update to Slot B can overwrite the loader in `p39`.
+
+### Failsafe vs. RESET vs. Stock Restore
+
+| Mechanism | What it does | Keeps OpenWrt & loader? | When to use it |
+|---|---|---|---|
+| **OpenWrt Failsafe** | Triggered during early OpenWrt boot with the physical `LEVEL` button. Skips the writable overlay and `bootcount` (`START=99`), leaving `retry` un-cleared. | Yes | Repair broken OpenWrt network/UCI config when SSH is unavailable. |
+| **RESET / Power Cycle** | Restarts the router through Preloader → LK. A warm reset normally increments `retry`; a cold power cycle may not. | Yes (unless done during a write) | Recover from a hang or exit failsafe. |
+| **Stock Restore** | Restores `p39` overlay, `p43`, GPT, and original FOTA state from a `pre-install-stock` backup. | **No** (removes `p44`–`p46` and loader) | Uninstall OpenWrt and return to stock firmware. |
+
+*(Automatic fallback is not guaranteed by cold power cycles alone. See [loader/README.md](loader/README.md#boot-counter-and-fallback) for exact `retry` rules.)*
+
+---
+
+## CLI Usage
+
+Launch the Web UI with custom options:
 
 ```sh
 python3 installer/air6-web-ui.py --no-browser --port 8766
 ```
 
-The command-line installer (`installer/air6-install.py`) does **not** automate UART or power-cycling.  
-Prepare the stock firmware early shell and a direct Ethernet link on any matching subnet (replace `<HOST_IP>` below with your host's Ethernet IP, e.g. `192.168.3.250`), then paste each command's printed `Bootstrap:` line into the router's shell.
+`installer/air6-install.py` does not automate UART or power cycling. Enter the stock early shell over UART (`115200 8N1`), bring up `eth0` on the same subnet as your host (`<HOST_IP>`, e.g., `192.168.3.250`), and paste each command's printed `Bootstrap:` line into the router shell.
 
-### Entering the early shell (UART, 115200 8N1)
+### Entering the stock early shell
 
 1. Power on the router and press **`Ctrl+C`** when `app gem_boot` appears to stop at the LK prompt (`] `).
-2. Boot into the early shell:
+2. Boot the early shell:
    ```sh
    kcmdline append init=/bin/sh
    repeat 1 60000 help
    ```
-3. Once the `# ` prompt appears, bring up `eth0` on the same subnet as `<HOST_IP>` (example for `192.168.3.0/24`):
+3. At the `# ` prompt, bring up `eth0` (example for `192.168.3.0/24`):
    ```sh
    swconfig dev switch0 port 1 set link 'autoneg on'
    swconfig dev switch0 port 2 set link 'autoneg on'
@@ -197,34 +175,30 @@ Prepare the stock firmware early shell and a direct Ethernet link on any matchin
    ip addr add 192.168.3.1/24 dev eth0
    ```
 
-### First-time install
+### Common commands
 
 ```sh
-# 1. Inspect device
+# Inspect device (read-only)
 python3 installer/air6-install.py device-inspect \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# 2. Save stock, block updates, install and select Slot B
+# First-time setup: save pre-install-stock backup, block updates, install, select Slot B
+# (For 3-partition layout, add --p43-sectors 1048576 and omit --p45-sectors.)
 python3 installer/air6-install.py device-setup ./air6-stock-backup --prevent-updates \
     --listen <HOST_IP> --runtime installer-runtime/bin \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
-```
 
-*(For a 3-partition layout, add `--p43-sectors 1048576` and omit `--p45-sectors`. Sizes are 512-byte sectors in multiples of 8.)*
-
-### Maintenance commands
-
-Review the changes and type YES to confirm writes. Use `--plan` for PC checks only. Copy both hashes from the live preview. The update installs only the bundled loader.
-
-```sh
+# Verify a backup offline
 python3 installer/air6-install.py device-verify ./air6-stock-backup --json
+
+# Check and update the Slot B boot loader (bundled-only; copy both digests from --dry-run)
 python3 installer/air6-install.py device-loader-update --dry-run \
     --listen <HOST_IP> --runtime installer-runtime/bin
 python3 installer/air6-install.py device-loader-update \
     --listen <HOST_IP> --runtime installer-runtime/bin \
     --current-sha256 CURRENT_SHA256 --target-sha256 TARGET_SHA256
 
-# Clean reinstall OpenWrt (keeps stock firmware and p46)
+# Clean reinstall OpenWrt (keeps stock firmware, loader, p46, and boot slot/retries)
 python3 installer/air6-install.py device-reflash \
     --listen <HOST_IP> --runtime installer-runtime/bin \
     --sysupgrade sysupgrade.bin --sha256 EXPECTED_SHA256
@@ -233,47 +207,61 @@ python3 installer/air6-install.py device-reflash \
 python3 installer/air6-install.py device-format-data \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# Switch boot slot (a or b)
+# Switch boot slot (a or b) or reset retries by re-selecting the preferred slot
 python3 installer/air6-install.py device-boot-slot --slot a \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# Check or toggle stock firmware auto-updates (status / disable / enable)
+# Check or toggle stock auto-updates (status / disable / enable)
 python3 installer/air6-install.py device-fota --mode status \
     --listen <HOST_IP> --runtime installer-runtime/bin
 
-# Restore stock firmware from backup
+# Restore stock firmware (requires a version 1 pre-install-stock backup)
 python3 installer/air6-install.py device-rollback ./air6-stock-backup \
     --listen <HOST_IP> --runtime installer-runtime/bin
 ```
 
-Stock recovery requires a version 1 pre-install backup. It erases OpenWrt and p46 data, retains current NV and restores the Slot B overlay, p43, GPT and original automatic update settings. Maintenance snapshots exclude p44–46.
+Type `YES` to confirm writes interactively. `--plan` performs offline PC checks only. `--live-plan` connects without writing and prints a `plan_digest`; pass it back with `--plan-digest` and identical inputs to reject any plan change before execution.
 
-A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It preserves the loader, preferred slot and both retry counts. Use `device-boot-slot --slot b` separately to select B or reset retries. Retry counts start at zero. A warm restart can reach stock B at three, or risk a slot switch at four. Review cold and warm predictions before rebooting.
+### Advanced Recovery (CLI)
 
-`--plan` is offline. `--live-plan` on a write command connects without authorizing a write. Pass its `plan_digest` back with `--plan-digest` and the same inputs to reject a changed plan. The paired `device-image-write --target openwrt` path also requires this digest and `--recovery-slot a` to confirm independent recovery. Use only a trusted sysupgrade image and checksum. No signature is verified.
+The CLI and Web API share the same RAM agent and policy. See [BUILDING.md](BUILDING.md#3-device-operations--transactions) for full transaction rules.
 
-### Recovery in this development build
+- **`device-selective-restore`:** Specify `--backup DIR`, `--target`, and `--recovery-slot` from the healthy, preferred stock early shell (`a` for `slot-b` restoring `p39` then `p38`, or `b` for `slot-a` restoring `p26` then `p25`). A whole `p39` restore also replaces the loader and settings; restoring `p43` requires identical geometry.
+- **`device-image-write`:** For `--target openwrt`, pass `--sysupgrade`, `--sha256`, `--plan-digest`, and `--recovery-slot a`. For stock targets, pass `--backup DIR`, `--recovery-slot`, and one `--part PART FILE SHA256` per partition (short Android v2 boot images are zero-padded; rootfs images must retain the saved SquashFS/ext4 boundary; `p43` is restore-only). The installer never verifies cryptographic signatures or bootability.
+- **Repair from Slot A:** `device-reflash`, paired OpenWrt `device-image-write`, and `device-loader-update` from Slot A require `--recovery-backup DIR` taken from the matching Slot B shell. Boot and immutable rootfs must still match.
+- **Mandatory preview & unchanged boot control:** These writes require `--plan-digest` and explicit confirmation, and leave boot control (`misc`) unchanged.
 
-The CLI and local Web API use the same agent. Hardware testing is pending. The current screens cover only part of the API. Always keep a trusted backup from this unit and a working stock recovery path.
+> **Exit code `6`:** A write may already have begun. **Keep power connected**, retain your backup, and inspect the layout and boot state before attempting recovery. Never retry automatically.
 
-- For `device-selective-restore`, specify `--backup DIR`, `--target` and `--recovery-slot`. Run the healthy, preferred stock early shell. Use A for `slot-b` (p39 then p38) and B for `slot-a` (p26 then p25). You may select one of these partitions if its counterpart matches. Full p39 replacement also replaces the loader and settings. Restoring p43 requires identical geometry.
-- For `device-image-write` on stock targets, use the same options and one `--part PART FILE SHA256` per selected partition. Use a trusted SHA-256 for each input file. The same-device backup identifies the unit and protects the recovery slot. The files may differ from the backup. Supply an Android v2 boot image (the installer fills any remaining space with zeros) or a full raw rootfs with the saved SquashFS/ext4 boundary. Check the firmware pairing yourself. The installer cannot confirm signature validity or bootability. p43 is restore-only.
-- For `device-reflash`, paired OpenWrt image writing or `device-loader-update` from A, supply `--recovery-backup DIR` from the supported B shell. B boot and the immutable root must still match. Loader replacement requires a recognized installed version.
-- These writes require the live plan digest and explicit confirmation. They leave boot control unchanged. Inspect both slots before any separate switch.
-
-Exit 6 means a write may have begun. Keep power connected, retain the backup and inspect the layout and boot state before recovery. Never retry automatically. Keep earlier development backups with their original installer. The current manifest keeps expdb geometry only.
-Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.
+Run `python3 installer/air6-install.py --help` for all options, including offline disk-image subcommands.
 
 ---
 
-## Tested Status & Limitations
+## Verification Status & Limitations
 
-- **v1.0.1 on one Air Terminal 6** — An in-place loader update and a configuration-preserving sysupgrade to the matching OpenWrt build passed. The device booted unattended, fell back to stock Slot B after a deliberately unacknowledged boot and returned to OpenWrt after a power cycle.
-- **Earlier installer tested on hardware** (Air Terminal 6, Slot B `1.01.46` / Slot A `1.01.52`)
-  - **macOS host**: Automatic UART connection, 4-partition and 3-partition installation, unattended cold boot, software reboot, standard OpenWrt `sysupgrade` (keep/reset with `p46` preserved), clean reinstall, user storage format, Slot A/B switching, stock firmware auto-update block/allow, full stock firmware restoration from backup, and automatic fallback to stock Slot B on incomplete boot.
-  - **Windows 11 host**: `Start Installer (Windows).bat` launcher, Web GUI, COM port auto-detection (with Silicon Labs CP210x driver), automatic UART early-shell connection, direct Ethernet transfer, and Slot A/B switching.
-- **Not yet verified on real hardware**
-  - The current setup, gzip backup, stock recovery, FOTA and loader update paths have only been tested offline.
-  - Linux host (tested in an ARM64 VM only).
-  - Full first-time install/rollback flow on Windows 11.
-  - Other Air Terminal 6 hardware revisions or other stock firmware versions.
+### Current candidate (`Installer 2.0.0` / `Loader 1.1.0`) — verified on hardware
+
+Tested on one Air Terminal 6 (Stock Slot B `1.01.46` / Slot A `1.01.52`, OpenWrt RC1 `8bb33fda0b`, macOS Apple Silicon host):
+
+- **CLI:** Read-only inspection, `maintenance-snapshot` backup and `device-verify`, bundled-only `device-loader-update` from the reviewed unversioned legacy kit to `1.1.0`, same-version no-op dry run, normal return to OpenWrt with **`air6_loader.version=1.1.0` confirmed in `/proc/cmdline` via SSH**, and **one physical `LEVEL` failsafe round trip** (`retry 1 → 2 → normal boot → 0`, `CRNG 0.000000 s`, `KASLR enabled`).
+- **Web GUI:** Startup and loopback security check, USB-UART + Ethernet detection, auto-probed Early Shell connection and live inspection, installed-device guard, **preview/validation of all 8 Recovery & Maintenance actions (zero flash writes)**, and one live read-only `maintenance-snapshot` backup.
+
+**GUI full-write operations and stock restore (`rollback`) have NOT yet been verified on real hardware on this candidate.**
+
+### Current candidate — verified offline / ARM64 Linux VM only
+
+- Full install (`device-setup`), `device-reflash`, `device-format-data`, `device-boot-slot`, `device-fota`, `device-rollback`, `device-selective-restore`, `device-image-write`, Slot A repair flows, injected `sync` failure refusal, unknown/damaged kit refusal, `air6_loader.version=1.1.0` in `/chosen/bootargs` at `kexec_load`, and 3 GiB streaming round trip.
+- Host unit tests and offline headless Chrome GUI checks on macOS.
+
+### Earlier release hardware evidence (distinct from `2.0.0` / `1.1.0`)
+
+- **`v1.0.1` loader (1 unit):** In-place loader update, config-preserving `sysupgrade`, unattended boot, fallback to stock Slot B after an unacknowledged boot, and return to OpenWrt.
+- **Earlier installer builds:** macOS full 4-partition/3-partition install, rollback, and maintenance flows; Windows 11 launcher, Web GUI, COM auto-detection (CP210x), early-shell connection, direct Ethernet transfer, and Slot A/B switching.
+
+### Not yet verified on real hardware
+
+- GUI write workflows and stock restore (`rollback`) on `Installer 2.0.0`.
+- Full first-time install and stock rollback on Windows 11 (`2.0.0`).
+- Hardware watchdog *expiry* recovery during a deliberate OpenWrt hang on Loader `1.1.0`, power-loss recovery, and repeated failsafe tests.
+- Windows 10, Intel Mac, and physical Linux hosts (unavailable for hardware testing; Linux is tested in an ARM64 VM only).
+- Other Air Terminal 6 hardware revisions or other stock firmware versions.
