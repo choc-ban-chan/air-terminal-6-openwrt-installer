@@ -369,6 +369,8 @@ class Operation:
             device.check_loader_target(info, sector)
             if not self.control['warm']['s00_bcab_ok']:
                 raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
+        if action == 'rollback':
+            device.check_rollback_layout(self.saved[1], windows)
         if action in ('install', 'rollback') or self.inputs:
             evidence.append(self.saved[0]['files'])
         if self.inputs:

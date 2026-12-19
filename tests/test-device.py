@@ -533,6 +533,33 @@ class DeviceTest(unittest.TestCase):
             self.assertEqual({n: p for n, p in original.parts.items() if n < 43},
                              {n: p for n, p in layout.parts.items() if n < 43})
 
+    def test_only_standard_split_bytes_can_change(self):
+        stock = windows(7667712 * 512, 1464384, 6203264)
+        device.check_rollback_layout(stock, stock)
+        for layout in (stock.split(1048576), stock.split(1048576, 1048576)):
+            device.check_rollback_layout(stock, layout)
+            for field in ('guid', 'uuid', 'name-padding', 'primary', 'secondary', 'unused'):
+                entries = bytearray(layout.front[1024:])
+                front, back = bytearray(layout.front[512:1024]), bytearray(layout.back[-512:])
+                if field == 'guid':
+                    front[56] ^= 1
+                    back[56] ^= 1
+                elif field in ('uuid', 'name-padding'):
+                    entries[42 * 128 + (16 if field == 'uuid' else 126)] ^= 1
+                elif field == 'unused':
+                    entries[max(layout.parts) * 128 + 64] ^= 1
+                else:
+                    header = front if field == 'primary' else back
+                    header[127] ^= 1
+                for header in (front, back):
+                    struct.pack_into('<I', header, 88, zlib.crc32(entries))
+                    struct.pack_into('<I', header, 16, 0)
+                    struct.pack_into('<I', header, 16, zlib.crc32(header[:92]))
+                changed = Windows(stock.total, layout.front[:512] + front + entries, entries + back)
+                self.assertEqual(len(stock.sectors_to(changed)), 6)
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'GPT identity'):
+                    device.check_rollback_layout(stock, changed)
+
     def test_four_partition_six_sector_roundtrip(self):
         original = windows()
         for p45 in (None, 262144):

@@ -79,6 +79,25 @@ class Windows:
             raise ValueError('expected exactly six changed GPT sectors')
         return result
 
+    def check_split_identity(self, installed):
+        # Windows verifies both CRCs and exact agreement of the entry arrays.
+        # Compare all remaining bytes, including unused names and header padding.
+        last = max(installed.parts)
+        if last not in (45, 46):
+            raise ValueError('expected split through p45 or p46')
+
+        def protected(disk):
+            primary = disk.front[SECTOR:2 * SECTOR]
+            secondary = disk.back[-SECTOR:]
+            headers = [h[:16] + h[20:88] + h[92:] for h in (primary, secondary)]
+            entries = disk.front[2 * SECTOR:]
+            end_lba = 42 * 128 + 40
+            return (disk.total, disk.front[:SECTOR], headers, entries[:end_lba],
+                    entries[end_lba + 8:43 * 128], entries[last * 128:])
+
+        if protected(self) != protected(installed):
+            raise ValueError('rollback GPT identity or bytes outside the split differ')
+
     def sectors_to(self, target):
         """Backup array sectors, backup header, primary array sectors, primary header."""
         if self.total != target.total:

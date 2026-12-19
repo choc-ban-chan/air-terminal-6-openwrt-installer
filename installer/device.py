@@ -429,6 +429,18 @@ def device_install(session, operation):
     return receipt
 
 
+def check_rollback_layout(original, current):
+    changes = current.sectors_to(original)
+    if changes and len(changes) != 6:
+        raise ValueError('rollback requires an intact original or six-sector installed GPT')
+    if changes:
+        original.check_split_identity(current)
+        parts = installed_layout(current)
+        if parts[43]['size'] < 65536 or any(
+                parts[n]['type'] != original.parts[43]['type'] for n in parts if n >= 43):
+            raise ValueError('rollback does not support a custom data layout')
+
+
 def device_rollback(session, directory, runtime, saved, images):
     metadata, original = saved
     installer_layout(original, installed=False)
@@ -441,23 +453,7 @@ def device_rollback(session, directory, runtime, saved, images):
     info, current = device_layout(session)
     if info['bytes'] != metadata['device']['bytes']:
         raise ValueError('rollback disk geometry differs')
-    changes = current.sectors_to(original)
-    if changes and len(changes) != 6:
-        raise ValueError('rollback requires an intact original or six-sector installed GPT')
-    if changes:
-        if [lba for lba, _ in changes] != [current.total // SECTOR - 23, current.total // SECTOR - 22,
-                                          current.total // SECTOR - 1, 12, 13, 1]:
-            raise ValueError('rollback GPT differs outside the standard split')
-        parts = installed_layout(current)
-        last = parts[46] if 46 in parts else parts[45]
-        stock_data = original.parts[43]
-        if parts[43]['start'] != stock_data['start'] or \
-                last['start'] + last['size'] != stock_data['start'] + stock_data['size'] or \
-                any(parts[n]['type'] != stock_data['type'] for n in parts if n >= 43):
-            raise ValueError('rollback does not support a custom data layout')
-    for n, part in original.parts.items():
-        if n != 43 and current.parts.get(n) != part:
-            raise ValueError('rollback protected partition identity differs')
+    check_rollback_layout(original, current)
     hashes = partition_hashes(session, original.parts)
     # Stock startup updates these NV/configuration regions. Rollback never
     # restores them; preserve their current bytes rather than their old hashes.
