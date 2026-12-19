@@ -216,13 +216,7 @@ class DeviceTest(unittest.TestCase):
                                            sizes=(None, None, 65536))
                 stack.enter_context(patch.object(device, 'write_remote', side_effect=write))
                 session = Mock(); session.call.return_value = (b'a' * 64, None)
-                def select_b(*args):
-                    self.assertEqual(args, (session, 'b'))
-                    self.assertEqual(writes[-1][0], 44)
-                    session.call.assert_any_call('verify-payload')
-                    self.assertTrue(device.disk_windows.called)
-                    return {'slot': 'b', 'changed': True}
-                selected = stack.enter_context(patch.object(device, 'device_boot_slot', side_effect=select_b))
+                selected = stack.enter_context(patch.object(device, 'device_boot_slot'))
                 if reflash:
                     session.call.return_value = (BCAB, None)
                     if operation == 'reflash-verify-failed':
@@ -237,8 +231,8 @@ class DeviceTest(unittest.TestCase):
                         result = device.device_reflash(session, prepared)
                         device.call_json.assert_called_once_with(session, 'overlay-verify')
                         self.assertTrue(result['gpt_unchanged'])
-                        self.assertEqual(result['boot_slot']['slot'], 'b')
-                        selected.assert_called_once()
+                        self.assertIsNone(result['misc_write'])
+                        selected.assert_not_called()
                     else:
                         with self.assertRaises(ValueError):
                             device.device_reflash(session, prepared)

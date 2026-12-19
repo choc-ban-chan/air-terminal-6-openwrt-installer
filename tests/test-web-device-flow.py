@@ -165,10 +165,10 @@ def main(args):
                         stream.seek(2066); stream.write(b'\x01'); stream.flush(); os.fsync(stream.fileno())
                     misc_before=flow.read_at(f'{loop}p1',2048,512)
                     client.operation('reflash',dict(common,image=info['image'],sha256=args.sha256),env)
-                    misc_expected=bytearray(misc_before);misc_expected[18]=0
+                    misc_expected=misc_before
                     assert flow.read_at(f'{loop}p1',2048,512)==misc_expected
                     assert flow.installer.digest(f'{loop}p46')==before
-                    print('PASS Web reflash rearmed only B after verified payloads',flush=True)
+                    print('PASS Web reflash preserved BCAB after verified payloads',flush=True)
                     client.operation('format-data',common,env)
                     client.operation('boot-slot',dict(common,slot='a'),env)
                     state=client.operation('inspect',common,env)

@@ -815,10 +815,10 @@ static void boot_slot(const char *slot, const char *before_hash, char answer[102
 	char digest[65]; struct hash h = hash_initial(); hash_update(&h, before, sizeof(before)); hex_digest(&h, digest);
 	if (strcmp(digest, before_hash) || memcmp(before + 4, "BCAB", 4) || memcmp(before + 8, "\1\2\0\0", 4) ||
 	    !((before[12] == 14 && before[17] == 15) || (before[12] == 15 && before[17] == 14)) ||
-	    before[13] > 3 || before[18] > 3 || before[14] > 1 || before[19] > 1)
+	    before[13] > 3 || before[18] > 3 || before[14] != 1 || before[19] != 1 ||
+	    memcmp(before, "\0\0\0\0", 4) || before[15] || before[16])
 		fail("unsupported BCAB record or preimage differs");
 	unsigned int target = slot[0] == 'a' ? 12 : 17, other = slot[0] == 'a' ? 17 : 12;
-	if (before[target + 2] != 1) fail("target slot is not successful");
 	memcpy(after, before, sizeof(after));
 	after[target] = 15; after[other] = 14; after[target + 1] = 0;
 	if (before[other + 2] == 1) after[other + 1] = 0;

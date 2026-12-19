@@ -11,6 +11,8 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
+import boot
+from boot import boot_control
 import backup
 from backup import checked_device_backup
 from device_gpt import Windows
@@ -63,34 +65,13 @@ def device_layout(session):
     return info, windows
 
 
-def boot_control(sector, slot=None):
-    """Stock BCAB, not Android bootloader_control; no stored CRC field is updated."""
-    if len(sector) != 512 or sector[4:8] != b'BCAB' or sector[8:12] != b'\x01\x02\0\0' or \
-            (sector[12], sector[17]) not in ((14, 15), (15, 14)) or \
-            sector[13] > 3 or sector[18] > 3 or sector[14] > 1 or sector[19] > 1:
-        raise ValueError('unsupported BCAB signature, version, priority, retry or success')
-    if slot is None:
-        return sector
-    if slot not in ('a', 'b'):
-        raise ValueError('slot must be a or b')
-    target, other = (12, 17) if slot == 'a' else (17, 12)
-    if sector[target + 2] != 1:
-        raise ValueError('target slot is not successful')
-    result = bytearray(sector)
-    result[target], result[other], result[target + 1] = 15, 14, 0
-    if sector[other + 2] == 1:
-        result[other + 1] = 0
-    return bytes(result)
-
-
 def check_loader_target(info, sector):
-    """Predict the S00 boot-control check after selection and the next LK boot."""
     if info.get('slot') != 'b' or info.get('stock') != '1.01.46' or info.get('kernel') != '5.4.238':
         raise ValueError('Installation requires the Slot B early shell on stock 1.01.46 with Linux 5.4.238')
-    next_boot = bytearray(boot_control(sector, 'b')[:20])
-    next_boot[18] += 1
-    if next_boot != b'\0\0\0\0BCAB\x01\x02\0\0\x0e\0\x01\0\0\x0f\x01\x01':
-        raise ValueError('The next Slot B boot would fail the loader BCAB check')
+    control = boot.describe(sector, info['slot'])
+    if not control['supported']:
+        raise ValueError('Unsupported Slot B BCAB')
+    return control
 
 
 def p43_usage(session, runtime=None):
@@ -104,13 +85,10 @@ def device_state(session, require_slot_b, for_install):
     misc = boot_control(session.call('read', 1, 2048, 512)[0])
     if for_install:
         check_loader_target(info, misc)
-    # Stock BCAB slot descriptors: B priority 15, retry <= 1, successful 1.
-    if require_slot_b and (misc[17] != 15 or misc[18] > 1 or misc[19] != 1):
+    control = boot.describe(misc, info['slot'])
+    if require_slot_b and not control['warm']['s00_bcab_ok']:
         raise ValueError('Slot B boot-control profile is not qualified')
     overlay = call_json(session, 'overlay-probe')
-    control = {'preferred_slot': 'a' if misc[12] > misc[17] else 'b',
-               'a': dict(priority=misc[12], retry=misc[13], success=misc[14]),
-               'b': dict(priority=misc[17], retry=misc[18], success=misc[19])}
     return dict(info, partitions=parts, protected={}, overlay=overlay, boot_control=control,
                 state='installed' if overlay['installed'] else 'stock',
                 gpt_front_sha256=hashlib.sha256(windows.front).hexdigest(),
@@ -529,7 +507,8 @@ def device_reflash(session, operation):
     work, expected = operation.work, operation.params['sha256']
     info, windows = device_layout(session)
     parts = installed_layout(windows)
-    check_loader_target(info, session.call('read', 1, 2048, 512)[0])
+    before = session.call('read', 1, 2048, 512)[0]
+    control = check_loader_target(info, before)
     if (work / 'kernel').stat().st_size > parts[44]['size'] * SECTOR:
         raise ValueError(f"FIT requires {(work / 'kernel').stat().st_size} bytes; kernel region has {parts[44]['size'] * SECTOR}")
     offset, count = squashfs_clear_extent(work / 'root', parts[45]['size'] * SECTOR)
@@ -550,17 +529,19 @@ def device_reflash(session, operation):
     after_windows = disk_windows(session, info['bytes'])
     if windows.front != after_windows.front or windows.back != after_windows.back:
         raise ValueError('reflash changed GPT')
-    # A maintenance boot consumes a retry. Rearm the newly verified image
-    # through the existing explicit slot operation, not the boot loader.
-    boot_slot = device_boot_slot(session, 'b')
-    return {'reflashed': True, 'boot_slot': boot_slot, 'sysupgrade_sha256': expected,
+    if before != session.call('read', 1, 2048, 512)[0]:
+        raise ValueError('boot control changed during reflash')
+    return {'reflashed': True, **boot.impact(control), 'sysupgrade_sha256': expected,
             'p44_sha256': digest(work / 'kernel'), 'root_sha256': digest(work / 'root'),
             'cleared_offset': offset, 'cleared_bytes': count, 'gpt_unchanged': True}
 
 
-def device_boot_slot(session, slot):
+def device_boot_slot(session, slot, planned=None):
     info, windows = device_layout(session)
     before = session.call('read', 1, 2048, 512)[0]
+    impact = boot.impact(boot.describe(before, info['slot']), slot)
+    if planned is not None and planned != impact['boot_before']:
+        raise ValueError('BCAB changed since confirmation')
     after = boot_control(before, slot)
     session.call('authorize')
     result = call_json(session, 'boot-slot', slot, hashlib.sha256(before).hexdigest())
@@ -571,7 +552,7 @@ def device_boot_slot(session, slot):
     current = disk_windows(session, info['bytes'])
     if current.front != windows.front or current.back != windows.back:
         raise ValueError('boot slot change modified GPT')
-    return dict(result, status='updated' if result['changed'] else 'no-op',
+    return dict(result, **impact, status='updated' if result['changed'] else 'no-op',
                 gpt_unchanged=True)
 
 

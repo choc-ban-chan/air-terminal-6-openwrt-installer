@@ -262,8 +262,8 @@ def main(args):
         device_session('device-reflash', loop, work, args, extra=[
             '--sysupgrade', args.sysupgrade, '--sha256', args.sha256])
         writes = [tuple(map(int, line.split())) for line in events.read_text().splitlines()]
-        assert writes and {n for n, at, count in writes if n} == {1, 44, 45}
-        misc_expected = bytearray(misc_before); misc_expected[2066] = 0
+        assert writes and {n for n, at, count in writes if n} == {44, 45}
+        misc_expected = misc_before
         assert flow.read_at(f'{loop}p1', 0, len(misc_expected)) == misc_expected
         assert flow.read_at(rootdev, offset, 1024 * 1024) == bytes(1024 * 1024)
         assert protected == {n: flow.installer.digest(f'{loop}p{n}') for n in parts if n <= 43 and n != 1}
@@ -291,7 +291,7 @@ def main(args):
         with flow.installer.loop(rootdev, offset, parts[45]['size'] * 512 - offset) as overlay:
             with flow.installer.mounted(overlay, old, 'f2fs', 'ro'):
                 assert not (old / 'upper/etc/config/stale-setting').exists()
-        print('PASS reflash reset F2FS and rearmed only B retry after payload verification; immediate real KASLR kexec_load', flush=True)
+        print('PASS reflash reset F2FS and preserved every misc byte; immediate real KASLR kexec_load', flush=True)
         misc = f'{loop}p1'
         original_sector = flow.read_at(misc, 2048, 512)
         before = original_sector

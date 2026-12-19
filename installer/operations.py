@@ -17,7 +17,7 @@ WRITES = {
     'inspect': [], 'backup': [],
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
-    'reflash': ['p44', 'p45 and settings', 'p1 BCAB'],
+    'reflash': ['p44', 'p45 and settings'],
     'rollback': ['p26 FOTA flag if changed', 'p39 overlay', 'GPT', 'p43', 'erase p44, p45 and all files on p46 if present'],
     'boot-slot': ['p1 BCAB'], 'format-data': ['p46'],
     'fota': ['p26 and p39 FOTA flags'],
