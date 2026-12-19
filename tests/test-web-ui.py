@@ -203,6 +203,26 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.post('/api/image',{'image':str(self.work/self.app.token)})[0],400)
         self.assertNotIn(self.app.token.encode(),self.request('POST','/api/image',{'image':str(self.work/self.app.token)})[2])
 
+    def test_stock_upload_and_live_review(self):
+        headers = {'Content-Type': 'application/octet-stream'}
+        upload = '/api/upload?target='
+        for key in ('p43', 'p44', 'boot0', 'p26&target=p39'):
+            self.assertEqual(self.request('POST', upload + key, raw=bytes(4096), headers=headers)[0], 400)
+        self.assertFalse(self.app.uploads)
+        status, _, body = self.request('POST', upload + 'p26', raw=bytes(4096), headers=headers)
+        self.assertEqual(status, 200)
+        info = json.loads(body)
+        self.assertEqual(info['verification'], dict(sha256='computed_only', format='raw_size_only',
+                                                    signature='not_checked'))
+        self.assertEqual(self.post('/api/image', dict(image=info['image'], target='p26'))[1], info)
+        params = dict(target='p26', backup='saved', recovery_slot='b', listen='127.0.0.1',
+                      images={'p26': dict(image=info['image'], sha256=info['sha256'])})
+        request = dict(action='image-write', params=params)
+        self.assertTrue(self.post('/api/plan', request)[1]['live_plan_required'])
+        self.assertEqual(self.post('/api/confirm', request)[0], 409)
+        params['plan_digest'] = 'a' * 64
+        self.assertEqual(self.post('/api/confirm', request)[0], 409)
+
     def test_directory_only_boundaries_and_symlinks(self):
         status,result=self.post('/api/folders',{'root':'test'})
         self.assertEqual(status,200)

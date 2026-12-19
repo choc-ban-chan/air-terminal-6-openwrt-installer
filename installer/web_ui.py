@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 import device
 from device_transport import Session
 from images import MIB, digest, regular
-from operations import Operation, normalized, destructive, plan, failure, setup_steps, public_result
+from operations import Operation, normalized, destructive, plan, failure, setup_steps, public_result, requires_live_plan
 from web_platform import Folders, detect_ipv4
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,20 +154,38 @@ class App:
         regular(path)
         return path
 
-    def image_info(self, reference):
+    def image_info(self, reference, target='openwrt'):
         path = self.image(reference)
         before = path.stat()
+        if target != 'openwrt':
+            if target not in ('p25', 'p26', 'p38', 'p39'):
+                raise ApiError('Choose a supported stock partition')
+            limit = (32 if target in ('p25', 'p38') else 128) * MIB
+            if not 0 < before.st_size <= limit or before.st_size % 4096:
+                raise ApiError('Expected an aligned stock image within partition capacity')
         value = digest(path)
         if not os.path.samestat(before, path.stat()) or before.st_size != path.stat().st_size or before.st_mtime_ns != path.stat().st_mtime_ns:
             raise ApiError('The image changed while checking it; select it again')
-        with tempfile.TemporaryDirectory(prefix='air6-fit-info-') as work:
-            fit_info = device.extract_upgrade(path, value, Path(work))
-        return {'image': reference, 'name': path.name if not reference.startswith('upload:') else 'sysupgrade.bin',
-                'bytes': before.st_size, 'sha256': value, 'fit': fit_info,
-                'verification': dict(sha256='computed_only', format='verified', signature='not_checked')}
+        # The verified backup supplies the exact partition size and overlay
+        # boundary. Only Operation can verify stock format and target identity.
+        fit_info = None
+        if target == 'openwrt':
+            with tempfile.TemporaryDirectory(prefix='air6-fit-info-') as work:
+                fit_info = device.extract_upgrade(path, value, Path(work))
+        name = 'sysupgrade.bin' if target == 'openwrt' else target + '.bin'
+        return {'image': reference, 'name': name if reference.startswith('upload:') else path.name,
+                'target': target, 'bytes': before.st_size, 'sha256': value, 'fit': fit_info,
+                'verification': dict(sha256='computed_only', signature='not_checked',
+                                     format='verified' if target == 'openwrt' else 'raw_size_only')}
 
     def describe(self, action, params):
         with self.lock:
+            if 'plan_digest' in params:
+                key = fingerprint(action, params)
+                for job in reversed(self.jobs.values()):
+                    if job['status'] == 'complete' and job.get('_review') == key:
+                        return job['result']['plan']
+                raise ApiError('Run a live preview with these inputs in this session', 409)
             inspection = self.snapshot['inspection'] if self.snapshot else {}
             control = inspection.get('boot_control')
             if not control or 'supported' not in control or not destructive(action, params):
@@ -182,8 +200,8 @@ class App:
             details = self.describe(action, params)
             if action in ('boot-slot', 'reflash', 'image-write', 'setup') and not details.get('boot_before') and not params.get('plan_digest'):
                 raise ApiError('Inspect boot control before confirming', 409)
-            if not details['enabled']:
-                raise ApiError('This recovery path is disabled pending hardware qualification')
+            if requires_live_plan(action, params) and 'plan_digest' not in params:
+                raise ApiError('Review the live plan before confirming', 409)
             now = time.monotonic()
             self.confirmations = {key: val for key, val in self.confirmations.items() if val[1] > now}
             if len(self.confirmations) >= 20:
@@ -323,7 +341,9 @@ class App:
                     expected_control=job['plan'].get('boot_before')))
                 with self.lock:
                     if params.get('preview'):
-                        pass
+                        apply = dict(params, plan_digest=result['plan']['plan_digest'])
+                        del apply['preview']
+                        job['_review'] = fingerprint(action, apply)
                     elif action == 'inspect':
                         self.snapshot = result
                     elif action == 'backup':
@@ -479,6 +499,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if url.path == '/api/upload':
                 if self.headers.get('Content-Type', '').split(';')[0] != 'application/octet-stream':
                     raise ApiError('Upload the image as a binary file', 415)
+                query = parse_qs(url.query, keep_blank_values=True)
+                if query and (set(query) != {'target'} or len(query['target']) != 1):
+                    raise ApiError('Supply a single upload target')
+                upload_target = query.get('target', ['openwrt'])[0]
                 size = self.length(LIMIT)
                 with app.lock:
                     if len(app.uploads) >= 4:
@@ -498,7 +522,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                 raise OSError('Short image write')
                             remaining -= len(data)
                         target.flush(); os.fsync(target.fileno())
-                    self.reply(200, app.image_info(reference))
+                    self.reply(200, app.image_info(reference, upload_target))
                 except Exception:
                     path.unlink(missing_ok=True)
                     with app.lock:
@@ -507,7 +531,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             data = self.read_json()
             if url.path == '/api/image':
-                self.reply(200, app.image_info(data.get('image', '')))
+                self.reply(200, app.image_info(data.get('image', ''), data.get('target', 'openwrt')))
             elif url.path == '/api/folders':
                 self.reply(200, app.folders.list(data.get('root'), data.get('relative', '')))
             elif url.path == '/api/pick-folder':

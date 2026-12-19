@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Launch the real unprivileged web CLI and drive its HTTP API with the real RAM agent."""
 import argparse
+import gzip
 import http.client
 import importlib.util
 import json
@@ -55,8 +56,14 @@ class Client:
             stack.callback(os.close, slave)
             os.fchown(slave, int(os.environ['SUDO_UID']), -1)
             data={'action':action,'params':dict(params,uart=os.ttyname(slave))}
-            if action in ('setup','install','reflash','format-data','rollback','boot-slot') or (action=='fota' and params['mode']!='status') or (action=='loader-update' and not params.get('dry_run')):
+            write = (action in ('setup','install','reflash','format-data','rollback','boot-slot',
+                                'image-write','selective-restore') or
+                     (action == 'fota' and params['mode'] != 'status') or
+                     (action == 'loader-update' and not params.get('dry_run')))
+            if write and not params.get('preview'):
                 data.update(self.request('confirm',data))
+                if 'plan_digest' in params:
+                    assert data['plan']['plan_digest'] == params['plan_digest']
             job=self.request('jobs',data)['id']
             cmdline = (Path(env['AIR6_FIXTURE_ROOT']) / 'proc/cmdline').read_text()
             slot = re.search(r'\bbootslot=([ab])\b', cmdline)
@@ -151,6 +158,24 @@ def main(args):
                     assert all(slot['enabled']==0 for slot in fota['slots'].values())
                     fixture.copy_image(disk,reference)
                     client.operation('backup',dict(common,backup=str(backup),wizard=True),env)
+                    raw = gzip.decompress((backup / 'p26.bin.gz').read_bytes())
+                    uploaded = client.request('upload?target=p26', raw=raw)
+                    assert uploaded['verification']['format'] == 'raw_size_only'
+                    target = dict(common, target='p26', recovery_slot='b', backup=str(backup))
+                    for action in ('selective-restore', 'image-write'):
+                        if action == 'image-write':
+                            target['images'] = {'p26': dict(image=uploaded['image'], sha256=uploaded['sha256'])}
+                        with open(f'{loop}p26', 'r+b') as stream:
+                            stream.write(b'broken')
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        preview = client.operation(action, dict(target, preview=True), env)['plan']
+                        assert preview['partition_status'] == {'p26': 'replace'}
+                        assert preview['verification']['signature'] == 'not_checked'
+                        result = client.operation(action, dict(target, plan_digest=preview['plan_digest']), env)
+                        assert result['plan'] == preview and result['partitions'] == {'p26': 'restored'}
+                        assert fixture.compare(reference, disk) == 536870912
+                    print('PASS Web stock upload, live confirmation and recovery of p26', flush=True)
                     installed=client.operation('install',dict(common,backup=str(backup),image=info['image'],sha256=args.sha256,
                                                                p43_sectors=262144,p45_sectors=262144,wizard=True),env)
                     assert installed['data']['filesystem']=='ext4' and installed['data']['label']=='openwrt_data'
