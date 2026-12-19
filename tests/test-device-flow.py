@@ -65,7 +65,7 @@ def _device_session(action, loop, work, args, backup, expected, extra, mounted, 
         assert any(line.split()[2] == f'{os.major(device)}:{os.minor(device)}' for line in lines)
     command = [sys.executable, str(ROOT / 'tests/device-host-fixture.py'),
                str(ROOT / 'installer/air6-install.py'), action,
-               '--listen', '127.0.0.1', '--port', '0', '--runtime', str(args.runtime)]
+               '--yes', '--listen', '127.0.0.1', '--port', '0', '--runtime', str(args.runtime)]
     if backup:
         command.append(str(backup))
     if extra:

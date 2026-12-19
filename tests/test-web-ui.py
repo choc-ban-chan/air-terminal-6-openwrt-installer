@@ -254,15 +254,10 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.post('/api/jobs',{'action':'unknown','params':{}})[0],400)
         self.assertEqual(self.post('/api/jobs',{'action':'inspect','params':{'listen':'0.0.0.0'}})[0],400)
         self.assertEqual(self.post('/api/jobs',{'action':'backup','params':{'listen':'127.0.0.1','backup':'synthetic','wizard':True}})[0],409)
-        self.app.backup_done='synthetic'
-        params={'listen':'127.0.0.1','mode':'disable'}
-        confirmation=self.post('/api/confirm',{'action':'fota','params':params})[1]
-        self.assertEqual(self.post('/api/jobs',{'action':'fota','params':params,**confirmation})[0],409)
-
     def test_skip_backup_requires_boolean_and_exact_confirmation(self):
         params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,
                   'prevent_updates': False, 'skip_backup': True}
-        self.assertEqual(self.post('/api/confirm', {'action': 'setup', 'params': params})[0], 200)
+        self.assertEqual(self.post('/api/confirm', {'action': 'setup', 'params': params})[0], 400)
         for value in ('true', 1, 0, None, [], {}):
             self.assertEqual(self.post('/api/confirm', {'action': 'setup', 'params': dict(params, skip_backup=value)})[0], 400)
         for extra in ({'skip_backup': False}, {'skip_backup': False, 'backup': '  '}):
@@ -270,10 +265,10 @@ class WebTest(unittest.TestCase):
         for action in ('backup', 'install', 'rollback'):
             self.assertEqual(self.post('/api/confirm', {'action': action, 'params': params})[0], 400)
         confirmation = self.post('/api/confirm', {'action': 'setup', 'params': dict(params, skip_backup=False, backup='synthetic')})[1]
-        self.assertEqual(self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})[0], 403)
+        self.assertEqual(self.post('/api/jobs', {'action': 'setup', 'params': params, **confirmation})[0], 400)
 
-    def test_setup_with_and_without_backup_dispatch_and_steps(self):
-        for skip in (False, True):
+    def test_setup_requires_backup_before_fota(self):
+        for skip in (False,):
             for prevent in (False, True):
                 with self.subTest(skip=skip, prevent=prevent):
                     self.app.snapshot = {'inspection': {'state': 'stock'}}
@@ -287,7 +282,7 @@ class WebTest(unittest.TestCase):
                     calls = Mock()
                     calls.slot.return_value = {'slot': 'b'}
                     with patch.object(web_ui, 'Session', FakeSession), \
-                         patch.object(self.app, 'preflight'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
+                         patch.object(web_ui.device, 'runtime_kit'), patch.object(web_ui.device, 'checked_device_backup'), patch.object(self.app, 'image', return_value=Path('synthetic')), \
                          patch.object(web_ui.device, 'device_inspect', return_value=state), \
                          patch.object(web_ui.device, 'device_layout', return_value=({},Mock())), \
                          patch.object(web_ui.device, 'extract_upgrade', return_value={'fit_bytes':1024,'minimum_bytes':4096,'recommended_bytes':67108864}), \
@@ -301,11 +296,11 @@ class WebTest(unittest.TestCase):
                         self.assertEqual(status, 202)
                         result = self.wait(job['id'])
                     self.assertEqual(result['status'], 'complete')
-                    expected = (['fota'] if prevent else []) + ([] if skip else ['backup']) + ['install', 'slot']
+                    expected = ['backup'] + (['fota'] if prevent else []) + ['install', 'slot']
                     self.assertEqual([call[0] for call in calls.mock_calls], expected)
                     self.assertEqual(result['steps'], dict.fromkeys(expected, True))
                     self.assertEqual([event['step'] for event in result['events'] if event['kind'] == 'finished_step'], expected)
-                    self.assertEqual(calls.install.call_args.args[1], None if skip else Path(params['backup']))
+                    self.assertEqual(calls.install.call_args.args[1].backup, Path(params['backup']))
                     self.assertEqual(self.app.backup_done, None if skip else params['backup'])
                     slot.assert_called_once()
                     self.assertEqual(slot.call_args.args[1], 'b')
@@ -320,7 +315,7 @@ class WebTest(unittest.TestCase):
              patch.object(web_ui.device, 'device_fota') as fota, \
              patch.object(web_ui.device, 'device_install') as install:
             with self.assertRaisesRegex(ValueError, 'BCAB'):
-                self.app.install_sequence(session, Mock(), {'prevent_updates': True}, self.work / 'backup')
+                web_ui.Operation.setup(Mock(), session, Mock())
         session.call.assert_called_once_with('read', 1, 2048, 512)
         fota.assert_not_called()
         install.assert_not_called()
@@ -340,9 +335,9 @@ class WebTest(unittest.TestCase):
              patch.object(web_ui.device, 'device_backup') as backup, \
              patch.object(web_ui.device, 'device_install') as install:
             with self.assertRaisesRegex(ValueError, 'FIT exceeds'):
-                self.app.install_sequence(Mock(), Mock(), params, self.work / 'backup')
+                web_ui.Operation.setup(Mock(work=self.work, sizes=(None, None, 8)), Mock(), Mock())
             with self.assertRaisesRegex(ValueError, 'estimated minimum'):
-                self.app.install_sequence(Mock(), Mock(), params, self.work / 'backup')
+                web_ui.Operation.setup(Mock(work=self.work, sizes=(None, None, 8)), Mock(), Mock())
         fota.assert_not_called()
         backup.assert_not_called()
         install.assert_not_called()
@@ -353,19 +348,11 @@ class WebTest(unittest.TestCase):
         self.assertIn(b'archive',body)
         self.assertEqual(self.app.uploads,{})
 
-    def test_skip_backup_preflight_ignores_backup_path_only_when_selected(self):
-        params = {'image': 'synthetic', 'sha256': 'a' * 64, 'skip_backup': True,
-                  'backup': str(self.base)}  # Existing folder must not be reused for backup.
-        with patch.object(self.app, 'image', return_value=Path('synthetic')), \
-             patch.object(web_ui, 'digest', side_effect=lambda path:
-                          dict(line.split('  ', 1)[::-1] for line in
-                               (self.app.runtime / 'SHA256SUMS').read_text().splitlines())['./' + path.name]), \
-             patch.object(web_ui.device, 'extract_upgrade') as extract, \
-             patch.object(web_ui.device, 'runtime_kit') as kit:
-            self.app.preflight('setup', params)
-            extract.assert_called_once(); kit.assert_called_once()
-            with self.assertRaisesRegex(web_ui.ApiError, 'already exists'):
-                self.app.preflight('setup', dict(params, skip_backup=False))
+    def test_setup_never_reuses_existing_folder(self):
+        params = {'listen': '127.0.0.1', 'image': 'synthetic', 'sha256': 'a' * 64,
+                  'backup': str(self.base), 'prevent_updates': False}
+        with self.assertRaisesRegex(ValueError, 'already exists'):
+            web_ui.Operation('setup', params, self.app.runtime, self.work)
 
 
 if __name__=='__main__':unittest.main()

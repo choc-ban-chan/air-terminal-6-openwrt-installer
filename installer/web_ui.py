@@ -24,11 +24,10 @@ from urllib.parse import parse_qs, urlsplit
 import device
 from device_transport import Session
 from images import MIB, digest, regular
-from fit import kernel_sectors
+from operations import Operation, normalized, destructive, plan, failure, setup_steps
 from web_platform import Folders, detect_ipv4, display_path
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIONS = {'setup', 'inspect', 'fota', 'backup', 'install', 'reflash', 'format-data', 'boot-slot', 'rollback'}
 LIMIT = 512 * MIB
 
 
@@ -101,60 +100,6 @@ def pick_native_folder(initial='', prompt=''):
             if run.returncode == 1:
                 return {'available': True, 'cancelled': True}
     return {'available': False}
-
-
-def destructive(action, params):
-    return action in {'setup', 'install', 'reflash', 'format-data', 'boot-slot', 'rollback'} or \
-        (action == 'fota' and params.get('mode') != 'status')
-
-
-def normalized(action, params):
-    if action not in ACTIONS or not isinstance(params, dict):
-        raise ApiError('Unknown operation')
-    allowed = {'listen', 'advertise', 'port', 'backup', 'image', 'sha256', 'p43_sectors', 'p45_sectors', 'p44_sectors', 'mode', 'slot', 'wizard', 'uart', 'prevent_updates', 'skip_backup'}
-    if set(params) - allowed:
-        raise ApiError('Unknown operation option')
-    values = dict(params)
-    for key in ('listen', 'advertise'):
-        value = values.get(key, '')
-        if not value and key == 'advertise':
-            values[key] = values.get('listen', '')
-            continue
-        try:
-            address = ipaddress.IPv4Address(value)
-        except (ValueError, TypeError):
-            raise ApiError('Select the PC Ethernet IPv4 address')
-        if address.is_unspecified or address.is_multicast or str(address) == '255.255.255.255':
-            raise ApiError('Use a specific PC Ethernet IPv4 address')
-        values[key] = str(address)
-    if 'uart' in values and (not isinstance(values['uart'], str) or not values['uart'] or len(values['uart']) > 256):
-        raise ApiError('Select a UART port')
-    port = values.setdefault('port', 0)
-    if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
-        raise ApiError('The transfer port must be 0 (automatic) or 1024–65535')
-    for key in ('backup', 'image', 'sha256', 'mode', 'slot'):
-        value = values.get(key, '')
-        if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
-            raise ApiError('Invalid ' + key)
-    if action == 'setup' and type(values.get('prevent_updates')) is not bool:
-        raise ApiError('Select the automatic update setting')
-    if 'skip_backup' in values and type(values['skip_backup']) is not bool:
-        raise ApiError('Invalid backup option')
-    skip_backup = action == 'setup' and bool(values.get('skip_backup'))
-    if action == 'fota' and values.get('mode') not in ('status', 'disable', 'enable'):
-        raise ApiError('Select the automatic-update setting')
-    if action == 'boot-slot' and values.get('slot') not in ('a', 'b'):
-        raise ApiError('Select Slot A or Slot B')
-    if action in ('setup', 'backup', 'install', 'rollback') and not skip_backup and not values.get('backup', '').strip():
-        raise ApiError('Choose a backup folder')
-    if action in ('setup', 'install', 'reflash') and (not values.get('image') or not re.fullmatch('[0-9a-f]{64}', values.get('sha256', ''))):
-        raise ApiError('Choose an image and verify its trusted SHA-256 first')
-    for key in ('p43_sectors', 'p45_sectors', 'p44_sectors'):
-        if values.get(key) is not None and (type(values[key]) is not int or values[key] < 1 or values[key] % 8):
-            raise ApiError('Storage sizes must use whole groups of eight 512-byte sectors')
-    if 'wizard' in values and type(values['wizard']) is not bool:
-        raise ApiError('Invalid wizard option')
-    return values
 
 
 def fingerprint(action, params):
@@ -231,7 +176,7 @@ class App:
                 raise ApiError('Close the previous confirmation and try again', 409)
             value = secrets.token_urlsafe(24)
             self.confirmations[value] = (fingerprint(action, params), now + 120)
-        return {'confirmation': value, 'expires_in': 120}
+        return {'confirmation': value, 'expires_in': 120, 'plan': plan(action, params)}
 
     def start(self, action, params, confirmation=None):
         params = normalized(action, params)
@@ -242,13 +187,8 @@ class App:
                 record = self.confirmations.pop(confirmation, None) if isinstance(confirmation, str) else None
                 if not record or record[1] < time.monotonic() or not hmac.compare_digest(record[0], fingerprint(action, params)):
                     raise ApiError('Confirm this exact operation before continuing', 403)
-            if action == 'fota' and params['mode'] != 'status' and self.backup_done:
-                raise ApiError('Restore stock first. Change automatic updates before making a new backup.', 409)
-            if action == 'setup':
-                if not self.snapshot or self.snapshot['inspection']['state'] != 'stock':
-                    raise ApiError('Check a stock device first', 409)
-                if self.backup_done and params['prevent_updates']:
-                    raise ApiError('Automatic update changes must precede backup', 409)
+            if action == 'setup' and (not self.snapshot or self.snapshot['inspection']['state'] != 'stock'):
+                raise ApiError('Check a stock device first', 409)
             if params.get('wizard'):
                 if action in ('backup', 'install') and not self.snapshot:
                     raise ApiError('Check the device first', 409)
@@ -258,10 +198,8 @@ class App:
                    'bootstrap': '', 'events': [], 'progress': None, 'result': None, 'error': None,
                    '_session': None, '_cancelled': False}
             if action == 'setup':
-                steps = ['install', 'slot'] if params.get('skip_backup') else ['backup', 'install', 'slot']
-                if params['prevent_updates']:
-                    steps.insert(0, 'fota')
-                job['steps'] = dict.fromkeys(steps, False)
+                job['steps'] = dict.fromkeys(setup_steps(params), False)
+            job['plan'] = plan(action, params)
             self.active = job
             self.jobs[job['id']] = job
             while len(self.jobs) > 20:
@@ -304,73 +242,13 @@ class App:
                         session.pending['done'].set()
         return {'stopping': True}
 
-    def preflight(self, action, params):
-        rows = device.runtime_manifest(self.runtime)
-        for name in ('air6-device-agent', 'e2fsck', 'resize2fs', 'mke2fs'):
-            if digest(self.runtime / name) != rows[name]:
-                raise ApiError('The RAM tools failed their integrity check')
-        if action in ('install', 'rollback'):
-            _, original = device.checked_device_backup(Path(params['backup']).expanduser().absolute())
-            if action == 'install':
-                sectors = params.get('p43_sectors')
-                root_sectors = params.get('p45_sectors')
-                with tempfile.TemporaryDirectory(prefix='air6-layout-fit-') as work:
-                    info = device.extract_upgrade(self.image(params['image']), params['sha256'], Path(work))
-                original.split(1048576 if sectors is None else sectors,
-                               1048576 if sectors is None and root_sectors is None else root_sectors,
-                               kernel_sectors(info, params.get('p44_sectors')))
-        if action in ('setup', 'install', 'reflash'):
-            device.runtime_kit(self.runtime, None if action == 'reflash' else self.kit)
-            path = self.image(params['image'])
-            with tempfile.TemporaryDirectory(prefix='air6-web-check-') as work:
-                fit_info = device.extract_upgrade(path, params['sha256'], Path(work))
-                if action in ('setup', 'install'):
-                    kernel_sectors(fit_info, params.get('p44_sectors'))
-        if (action == 'backup') or (action == 'setup' and not params.get('skip_backup')):
-            path = Path(params['backup']).expanduser().absolute()
-            if os.path.lexists(path):
-                raise ApiError('The backup folder already exists. Choose a new folder.')
-            if path.parent == Path.home() / 'air6-backups':
-                path.parent.mkdir(mode=0o700, exist_ok=True)
-            if not path.parent.is_dir():
-                raise ApiError('Choose an existing parent folder for the new backup')
-
-    def install_sequence(self, session, job, params, backup):
-        state = device.device_inspect(session, self.runtime, verify_hashes=False, for_install=True)
-        if state['state'] != 'stock' or max(state['partitions']) != 43:
-            raise ApiError('A stock device is required')
-        _, original = device.device_layout(session)
-        with tempfile.TemporaryDirectory(prefix='air6-setup-plan-') as temporary:
-            work = Path(temporary)
-            info = device.extract_upgrade(self.image(params['image']), params['sha256'], work)
-            planned = device.plan_install_layout(original, info, work / 'root', params.get('p43_sectors'),
-                                                 params.get('p45_sectors'), params.get('p44_sectors'))
-            device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
-        with self.lock:
-            self.snapshot = None
-        if params['prevent_updates']:
-            device.device_fota(session, 'disable')
-            self.event(job, 'finished_step', step='fota')
-        if params.get('skip_backup'):
-            backup_dir = None
-        else:
-            device.device_backup(session, backup, self.runtime)
-            with self.lock:
-                self.backup_done = str(backup)
-            self.event(job, 'finished_step', step='backup')
-            backup_dir = backup
-        device.device_install(session, backup_dir, self.image(params['image']), params['sha256'],
-                              self.kit, self.runtime, params.get('p43_sectors'), params.get('p45_sectors'), params.get('p44_sectors'))
-        self.event(job, 'finished_step', step='install')
-        result = device.device_boot_slot(session, 'b')
-        self.event(job, 'finished_step', step='slot')
-        return result
-
     def run(self, job, params):
         session = None
+        temporary = tempfile.TemporaryDirectory(prefix='air6-job-')
         try:
             self.event(job, 'phase', phase='preflight')
-            self.preflight(job['action'], params)
+            action = job['action']
+            operation = Operation(action, params, self.runtime, Path(temporary.name), self.image, self.kit)
             if job['_cancelled']:
                 raise ApiError('Waiting was stopped before connecting')
             def progress(value):
@@ -412,46 +290,29 @@ class App:
                     raise ApiError('Waiting was stopped before connecting')
                 if 'uart' in params:
                     send_bootstrap_line(params['uart'], bootstrap)
-                action = job['action']
-                backup = Path(params.get('backup', '.')).expanduser().absolute()
-                if action == 'setup':
-                    result = self.install_sequence(session, job, params, backup)
-                elif action == 'inspect':
-                    state = device.device_inspect(session, self.runtime, require_slot_b=False, verify_hashes=False)
-                    fota = device.device_fota(session, 'status')
-                    result = {'inspection': state, 'fota': fota}
-                    with self.lock:
-                        self.snapshot = result
-                elif action == 'fota':
-                    result = device.device_fota(session, params['mode'])
-                    with self.lock:
-                        if self.snapshot:
-                            self.snapshot['fota'] = result
-                elif action == 'backup':
-                    result = device.device_backup(session, backup, self.runtime)
-                    with self.lock:
-                        self.backup_done = str(backup)
-                elif action == 'install':
-                    result = device.device_install(session, backup, self.image(params['image']), params['sha256'],
-                                                   self.kit, self.runtime, params.get('p43_sectors'), params.get('p45_sectors'), params.get('p44_sectors'))
-                elif action == 'reflash':
-                    result = device.device_reflash(session, self.image(params['image']), params['sha256'], self.runtime)
-                elif action == 'format-data':
-                    result = device.device_format_data(session, self.runtime)
-                elif action == 'boot-slot':
-                    result = device.device_boot_slot(session, params['slot'])
-                    with self.lock:
-                        if self.snapshot and 'inspection' in self.snapshot:
-                            self.snapshot['inspection'].setdefault('boot_control', {})['preferred_slot'] = params['slot']
-                else:
-                    result = device.device_rollback(session, backup, self.runtime)
-                    with self.lock:
-                        self.backup_done = None
+                def finished(step):
+                    if step == 'backup':
+                        with self.lock:
+                            self.backup_done = str(operation.backup)
+                    self.event(job, 'finished_step', step=step)
+
                 with self.lock:
+                    if action in ('setup', 'install', 'reflash', 'format-data', 'rollback'):
+                        self.snapshot = None
+                result = operation.execute(session, confirmed=job['plan']['confirmation_required'], finished=finished)
+                with self.lock:
+                    if action == 'inspect':
+                        self.snapshot = result
+                    elif action == 'backup':
+                        self.backup_done = str(operation.backup)
+                    elif action == 'rollback':
+                        self.backup_done = None
+                    elif action == 'fota' and self.snapshot:
+                        self.snapshot['fota'] = result
+                    elif action == 'boot-slot' and self.snapshot:
+                        self.snapshot['inspection']['boot_control']['preferred_slot'] = params['slot']
                     job['result'] = result
                     job['status'], job['phase'] = 'running', 'finishing'
-                    if action in ('install', 'reflash', 'format-data', 'rollback'):
-                        self.snapshot = None
             with self.lock:
                 job['status'], job['phase'] = 'complete', 'complete'
             self.event(job, 'complete')
@@ -459,12 +320,14 @@ class App:
             with self.lock:
                 job['status'], job['phase'] = 'failed', 'failed'
                 job['error'] = self.safe_error(error, session)
+                job['failure'] = failure(error)
             self.event(job, 'failed', message=job['error'])
         finally:
             with self.lock:
                 job['bootstrap'] = ''
                 job['_session'] = None
                 self.active = None
+            temporary.cleanup()
 
     def close(self):
         with self.lock:

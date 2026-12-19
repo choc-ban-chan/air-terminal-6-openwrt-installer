@@ -691,7 +691,7 @@ BODY = r'''
             <button type="button" id="browse" data-i18n="browse"></button>
           </div>
         </div>
-        <label class="check-line mt12"><input type="checkbox" id="skip-backup"><span data-i18n="skip_backup"></span></label>
+        <label class="check-line mt12"><input type="checkbox" id="skip-backup" disabled><span data-i18n="skip_backup"></span></label>
         <p id="skip-backup-warn" class="notice" data-i18n="skip_backup_warn" hidden></p>
       </div>
       <div class="section">
@@ -1071,7 +1071,7 @@ function renderView(){
 }
 
 function syncButtons(){
-  const hasIp=!!ipValue(),hasUart=!!uartValue(),skip=$('skip-backup').checked;
+  const hasIp=!!ipValue(),hasUart=!!uartValue(),skip=false;
   $('backup').disabled=skip;$('browse').disabled=skip;
   $('skip-backup-warn').hidden=!skip;
   $('btn-connect').disabled=busy||!hasIp||!hasUart;
@@ -1122,8 +1122,7 @@ function buildParams(action,extra={}){
   const p={...connParams(),...extra};
   if(action==='rollback')p.backup=$('recovery-backup').value.trim();
   if(action==='setup'){
-    p.skip_backup=$('skip-backup').checked;
-    if(!p.skip_backup)p.backup=$('backup').value.trim();
+    p.backup=$('backup').value.trim();
   }
   if(['setup','reflash'].includes(action)){
     if(!verified())throw Error(t('hash_mismatch'));

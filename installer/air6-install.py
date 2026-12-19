@@ -31,20 +31,25 @@ def main():
     p.add_argument('--sha256', required=True)
     p.add_argument('--p43-sectors', required=True, type=int)
     p.add_argument('--p44-sectors', type=int, help='kernel capacity in aligned 512-byte sectors; default uses FIT recommendation')
-    for action in ('device-inspect', 'device-backup', 'device-install', 'device-rollback',
+    for action in ('device-setup', 'device-inspect', 'device-backup', 'device-install', 'device-rollback',
                    'device-reflash', 'device-boot-slot', 'device-format-data', 'device-fota'):
         p = sub.add_parser(action)
+        p.add_argument('--yes', action='store_true', help='confirm the specified changes')
+        p.add_argument('--json', action='store_true', help='write one JSON result to stdout')
+        p.add_argument('--bootstrap-file', type=Path, help='private new file for the temporary command')
         p.add_argument('--listen', required=True, help='PC direct-link IPv4 bind address')
         p.add_argument('--advertise', help='IPv4 address shown in the bootstrap; defaults to --listen')
         p.add_argument('--port', type=int, default=8765)
         p.add_argument('--runtime', required=True, type=Path, help='separate RAM installer runtime')
-        if action in ('device-backup', 'device-install', 'device-rollback'):
+        if action in ('device-setup', 'device-backup', 'device-install', 'device-rollback'):
             p.add_argument('backup', type=Path)
-        if action in ('device-install', 'device-reflash'):
+        if action in ('device-setup', 'device-install', 'device-reflash'):
             p.add_argument('--sysupgrade', required=True, type=Path)
             p.add_argument('--sha256', required=True)
-        if action == 'device-install':
-            p.add_argument('--kit', required=True, type=Path)
+        if action == 'device-setup':
+            p.add_argument('--prevent-updates', action='store_true')
+        if action in ('device-setup', 'device-install'):
+            p.add_argument('--kit', type=Path)
             p.add_argument('--p44-sectors', type=int, help='kernel capacity in aligned 512-byte sectors; default uses FIT recommendation')
             p.add_argument('--p43-sectors', type=int, help='aligned 512-byte sectors; default 512 MiB')
             p.add_argument('--p45-sectors', type=int, help='rootfs sectors; remainder becomes p46; with explicit p43, omission selects three partitions')
@@ -52,11 +57,14 @@ def main():
             p.add_argument('--slot', choices=('a', 'b'), required=True)
         if action == 'device-fota':
             p.add_argument('--mode', choices=('status', 'disable', 'enable'), required=True)
+    p = sub.add_parser('device-verify')
+    p.add_argument('backup', type=Path)
+    p.add_argument('--json', action='store_true')
     args = parser.parse_args()
     try:
         if args.action.startswith('device-'):
             from device_cli import run_session
-            run_session(args)
+            return run_session(args)
         elif args.action == 'backup':
             backup(args.image.absolute(), args.backup.absolute())
             print('PASS complete offline backup verified')
@@ -77,4 +85,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

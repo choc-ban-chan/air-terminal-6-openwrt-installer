@@ -76,7 +76,7 @@ class DeviceTest(unittest.TestCase):
                         patch.object(device, 'device_layout', return_value=({'bytes': original.total}, SimpleNamespace(parts=parts, total=original.total))), \
                         patch.object(device, 'write_remote') as write:
                     with self.assertRaises(ValueError):
-                        device.device_reflash(session, work / 'package', 'a' * 64, work)
+                        device.device_reflash(session, Mock(work=work, params={'sha256': 'a' * 64}))
                     write.assert_not_called()
                     session.call.assert_not_called()
 
@@ -133,9 +133,9 @@ class DeviceTest(unittest.TestCase):
                         patch.object(device, 'write_remote') as write:
                     with self.assertRaisesRegex(ValueError, 'Slot B|not successful'):
                         if reflash:
-                            device.device_reflash(session, 'package', 'a' * 64, 'runtime')
+                            device.device_reflash(session, Mock(work=Path('.'), params={'sha256': 'a' * 64}))
                         else:
-                            device.device_install(session, None, 'package', 'a' * 64, 'kit', 'runtime')
+                            device.device_inspect(session, for_install=True)
                     session.call.assert_called_once_with('read', 1, 2048, 512)
                     write.assert_not_called()
 
@@ -163,7 +163,9 @@ class DeviceTest(unittest.TestCase):
                     patch.object(device, 'stage') as stage, patch.object(device, 'write_remote') as write, \
                     patch.object(device, 'call_json', side_effect=[result]) as verify:
                 with self.assertRaisesRegex(ValueError, 'loader'):
-                    device.device_reflash(session, 'package', 'a' * 64, 'runtime')
+                    with tempfile.TemporaryDirectory() as tmp:
+                        extract(None, None, Path(tmp))
+                        device.device_reflash(session, Mock(work=Path(tmp), params={'sha256': 'a' * 64}, archive='kit'))
                 verify.assert_called_once_with(session, 'overlay-verify')
                 stage.assert_called_once_with(session, 'kit', 'kit.tar')
                 session.call.assert_called_once_with('read', 1, 2048, 512)
@@ -176,7 +178,7 @@ class DeviceTest(unittest.TestCase):
         overlay = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64, 'installed': True}
         state = {'state': 'stock', 'partitions': original.parts, 'overlay': overlay,
                  'p43_usage': {'used_bytes': 0, 'estimated_minimum_bytes': 0}}
-        for operation in ('install-backup', 'install-skip', 'reflash', 'reflash-verify-failed', 'reflash-gpt-failed'):
+        for operation in ('install-backup', 'reflash', 'reflash-verify-failed', 'reflash-gpt-failed'):
             with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
                 reflash = operation.startswith('reflash')
                 work = Path(tmp)
@@ -208,7 +210,10 @@ class DeviceTest(unittest.TestCase):
                     'disk_windows': installed,
                 }.items():
                     stack.enter_context(patch.object(device, name, return_value=value))
-                device.extract_upgrade.side_effect = extract
+                prepared = SimpleNamespace(backup=work, work=work, fit=extract(None, None, work),
+                                           saved=device.checked_device_backup(work), runtime=work,
+                                           archive=work / 'kit.tar', params={'sha256': 'a' * 64},
+                                           sizes=(None, None, 65536))
                 stack.enter_context(patch.object(device, 'write_remote', side_effect=write))
                 session = Mock(); session.call.return_value = (b'a' * 64, None)
                 def select_b(*args):
@@ -229,18 +234,18 @@ class DeviceTest(unittest.TestCase):
                     if operation == 'reflash-gpt-failed':
                         device.disk_windows.return_value = SimpleNamespace(front=b'changed', back=installed.back)
                     if operation == 'reflash':
-                        result = device.device_reflash(session, 'package', 'a' * 64, work)
+                        result = device.device_reflash(session, prepared)
                         device.call_json.assert_called_once_with(session, 'overlay-verify')
                         self.assertTrue(result['gpt_unchanged'])
                         self.assertEqual(result['boot_slot']['slot'], 'b')
                         selected.assert_called_once()
                     else:
                         with self.assertRaises(ValueError):
-                            device.device_reflash(session, 'package', 'a' * 64, work)
+                            device.device_reflash(session, prepared)
                         selected.assert_not_called()
                 else:
                     backup = work if operation == 'install-backup' else None
-                    device.device_install(session, backup, 'package', 'a' * 64, 'kit', work, p44_sectors=65536)
+                    device.device_install(session, prepared)
                     device.device_inspect.assert_called_once_with(session, work, verify_hashes=False, for_install=True)
                     self.assertEqual((work / 'device-installed.json').exists(), backup is not None)
                     self.assertEqual(device.checked_device_backup.call_count, int(backup is not None))
@@ -310,11 +315,11 @@ class DeviceTest(unittest.TestCase):
                 stack.enter_context(patch.object(device, 'call_json', side_effect=lambda s, op, *a:
                                                 {'bytes': original.total} if op == 'info' else current_probe))
                 if case in ('unchanged', 'fota-only', 'legacy-unchanged', 'stock-nv-updated'):
-                    self.assertTrue(device.device_rollback(session, work, work)['restored'])
+                    self.assertTrue(device.device_rollback(session, work, work, (metadata, original))['restored'])
                     device.write_remote.assert_called_once_with(session, 43, 0, work / 'p43.bin')
                 else:
                     with self.assertRaisesRegex(ValueError, 'rollback'):
-                        device.device_rollback(session, work, work)
+                        device.device_rollback(session, work, work, (metadata, original))
                     if case != 'final-p26-change' and not case.startswith('final-nv-change-'):
                         self.assertNotIn(unittest.mock.call('authorize'), session.call.call_args_list)
                         device.write_remote.assert_not_called()

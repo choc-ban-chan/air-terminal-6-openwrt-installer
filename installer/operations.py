@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: GPL-2.0-only
+"""One set of operation inputs, write boundaries and transactions for both UIs."""
+import ipaddress
+import os
+import re
+from pathlib import Path
+
+import device
+from images import digest
+from fit import kernel_sectors
+
+# Fields describe possible writes. Device checks are repeated on the live session.
+WRITES = {
+    'inspect': [], 'backup': [],
+    'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
+    'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
+    'reflash': ['p44', 'p45 and settings', 'p1 BCAB'],
+    'rollback': ['p39 overlay', 'GPT', 'p43', 'p44..46 contents'],
+    'boot-slot': ['p1 BCAB'], 'format-data': ['p46'],
+    'fota': ['p26 and p39 FOTA flags'],
+}
+
+
+def plan(action, params):
+    changes = list(WRITES[action])
+    if action in ('setup', 'install') and (params.get('p45_sectors') is not None or params.get('p43_sectors') is None):
+        changes.append('p46')
+    if params.get('prevent_updates'):
+        changes.extend(WRITES['fota'])
+    if action == 'fota' and params['mode'] == 'status':
+        changes = []
+    return {'action': action, 'changes': changes, 'confirmation_required': bool(changes),
+            'preserves': ['boot0/1', 'calibration', 'stock SquashFS', 'all unlisted partitions']}
+
+
+def destructive(action, params):
+    return plan(action, params)['confirmation_required']
+
+
+def failure(error):
+    code = 'timeout' if isinstance(error, TimeoutError) else 'io' if isinstance(error, OSError) else 'refused'
+    return {'code': code, 'recovery': 'Keep the backup. Inspect again before retrying. If a write was interrupted, check the layout before stock recovery.'}
+
+
+def normalized(action, params):
+    if not isinstance(action, str) or action not in WRITES or not isinstance(params, dict):
+        raise ValueError('Unknown operation')
+    allowed = {'listen', 'advertise', 'port', 'backup', 'image', 'sha256', 'p43_sectors', 'p45_sectors', 'p44_sectors', 'mode', 'slot', 'wizard', 'uart', 'prevent_updates', 'skip_backup'}
+    if set(params) - allowed:
+        raise ValueError('Unknown operation option')
+    values = dict(params)
+    for key in ('listen', 'advertise'):
+        value = values.get(key, '')
+        if not value and key == 'advertise':
+            values[key] = values.get('listen', '')
+            continue
+        try:
+            address = ipaddress.IPv4Address(value)
+        except (ValueError, TypeError):
+            raise ValueError('Select the PC Ethernet IPv4 address')
+        if address.is_unspecified or address.is_multicast or str(address) == '255.255.255.255':
+            raise ValueError('Use a specific PC Ethernet IPv4 address')
+        values[key] = str(address)
+    if 'uart' in values and (not isinstance(values['uart'], str) or not values['uart'] or len(values['uart']) > 256):
+        raise ValueError('Select a UART port')
+    port = values.setdefault('port', 0)
+    if type(port) is not int or (port != 0 and not 1024 <= port <= 65535):
+        raise ValueError('The transfer port must be 0 (automatic) or 1024–65535')
+    for key in ('backup', 'image', 'sha256', 'mode', 'slot'):
+        value = values.get(key, '')
+        if not isinstance(value, str) or len(value) > 4096 or '\0' in value:
+            raise ValueError('Invalid ' + key)
+    if action == 'setup' and type(values.get('prevent_updates')) is not bool:
+        raise ValueError('Select the automatic update setting')
+    if values.get('skip_backup', False) is not False:
+        raise ValueError('A new stock backup is required')
+    if action == 'fota' and values.get('mode') not in ('status', 'disable', 'enable'):
+        raise ValueError('Select the automatic-update setting')
+    if action == 'boot-slot' and values.get('slot') not in ('a', 'b'):
+        raise ValueError('Select Slot A or Slot B')
+    if action in ('setup', 'backup', 'install', 'rollback') and not values.get('backup', '').strip():
+        raise ValueError('Choose a backup folder')
+    if action in ('setup', 'install', 'reflash') and (not values.get('image') or not re.fullmatch('[0-9a-f]{64}', values.get('sha256', ''))):
+        raise ValueError('Choose an image and verify its trusted SHA-256 first')
+    for key in ('p43_sectors', 'p45_sectors', 'p44_sectors'):
+        if values.get(key) is not None and (type(values[key]) is not int or values[key] < 1 or values[key] % 8):
+            raise ValueError('Storage sizes must use whole groups of eight 512-byte sectors')
+    if 'wizard' in values and type(values['wizard']) is not bool:
+        raise ValueError('Invalid wizard option')
+    return values
+
+
+def setup_steps(params):
+    return ['backup'] + (['fota'] if params['prevent_updates'] else []) + ['install', 'slot']
+
+
+class Operation:
+    """Prepared inputs live in the caller's private temporary directory for one job."""
+    def __init__(self, action, params, runtime, work, image=Path, kit=None):
+        self.action, self.params = action, normalized(action, params)
+        self.runtime, self.work = Path(runtime), work
+        self.backup = Path(params['backup']).expanduser().absolute() if 'backup' in params else None
+        self.sizes = tuple(params.get(k) for k in ('p43_sectors', 'p45_sectors', 'p44_sectors'))
+        if action in ('backup', 'setup'):
+            if os.path.lexists(self.backup):
+                raise ValueError('The backup folder already exists. Choose a new folder.')
+            if self.backup.parent == Path.home() / 'air6-backups':
+                self.backup.parent.mkdir(mode=0o700, exist_ok=True)
+            if not self.backup.parent.is_dir():
+                raise ValueError('Choose an existing parent folder for the new backup')
+        rows = device.runtime_manifest(runtime)
+        for name in ('air6-device-agent', 'e2fsck', 'resize2fs', 'mke2fs'):
+            if digest(self.runtime / name) != rows[name]:
+                raise ValueError('RAM runtime digest differs: ' + name)
+        if action in ('install', 'rollback'):
+            self.saved = device.checked_device_backup(self.backup)
+        if action in ('setup', 'install', 'reflash'):
+            self.archive = device.runtime_kit(runtime, kit if action != 'reflash' else None)
+            self.fit = device.extract_upgrade(image(params['image']), params['sha256'], work)
+            if action != 'reflash':
+                kernel_sectors(self.fit, self.sizes[2])
+            if action == 'install':
+                device.plan_install_layout(self.saved[1], self.fit, work / 'root', *self.sizes)
+
+    def setup(self, session, finished):
+        state = device.device_inspect(session, self.runtime, verify_hashes=False, for_install=True)
+        if state['state'] != 'stock' or max(state['partitions']) != 43:
+            raise ValueError('A stock device is required')
+        _, original = device.device_layout(session)
+        planned = device.plan_install_layout(original, self.fit, self.work / 'root', *self.sizes)
+        device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
+        device.device_backup(session, self.backup, self.runtime)
+        finished('backup')
+        if self.params['prevent_updates']:
+            device.device_fota(session, 'disable')
+            finished('fota')
+        self.saved = device.checked_device_backup(self.backup)
+        device.device_install(session, self)
+        finished('install')
+        result = device.device_boot_slot(session, 'b')
+        finished('slot')
+        return result
+
+    def execute(self, session, confirmed=False, finished=lambda step: None):
+        action, p = self.action, self.params
+        if destructive(action, p) and not confirmed:
+            raise PermissionError('Confirm the operation before writing')
+        if action == 'inspect':
+            state = device.device_inspect(session, self.runtime, require_slot_b=False, verify_hashes=False)
+            return {'inspection': state, 'fota': device.device_fota(session)}
+        if action == 'setup':
+            return self.setup(session, finished)
+        if action == 'backup':
+            result = device.device_backup(session, self.backup, self.runtime)
+            return {'version': result['version'], 'files': len(result['files'])}
+        if action == 'install':
+            return device.device_install(session, self)
+        if action == 'rollback':
+            return device.device_rollback(session, self.backup, self.runtime, self.saved)
+        if action == 'reflash':
+            return device.device_reflash(session, self)
+        if action == 'format-data':
+            return device.device_format_data(session, self.runtime)
+        if action == 'boot-slot':
+            return device.device_boot_slot(session, p['slot'])
+        if action == 'fota':
+            return device.device_fota(session, p['mode'])
+        raise ValueError('Unknown operation')

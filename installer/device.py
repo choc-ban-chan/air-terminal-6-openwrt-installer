@@ -354,58 +354,55 @@ def check_shrink_target(sectors, usage):
         raise ValueError('p43 target is below current usage or estimated minimum')
 
 
-def device_install(session, directory, package, expected, kit, runtime, sectors=None, p45_sectors=None, p44_sectors=None):
-    metadata, original = checked_device_backup(directory) if directory is not None else (None, device_layout(session)[1])
-    archive = runtime_kit(runtime, kit)
-    with tempfile.TemporaryDirectory(prefix='air6-device-pc-') as tmp:
-        work = Path(tmp)
-        info = extract_upgrade(package, expected, work)
-        installed = plan_install_layout(original, info, work / 'root', sectors, p45_sectors, p44_sectors)
-        sectors = installed.parts[43]['size']
-        state = device_inspect(session, runtime, verify_hashes=False, for_install=True)
-        if state['state'] != 'stock' or max(state['partitions']) != 43:
-            raise ValueError('device differs from stock layout, or existing kit; run device-rollback first')
-        if metadata is not None:
-            saved = {k: v for k, v in metadata['device'].items() if k not in ('protected', 'p26_fota')}
-            live = {k: json.loads(json.dumps(state))[k] for k in saved}
-            if live != saved:
-                raise ValueError('device differs from backup, or existing kit; run device-rollback first')
-            # Usage/superblock probes do not detect all changes to user_data.
-            # Keep the verified backup tied to the bytes about to be shrunk.
-            current = session.call('hash', 43, 0, original.parts[43]['size'] * SECTOR)[0].decode()
-            if current != metadata['files']['p43.bin']['sha256']:
-                raise ValueError('user_data differs from the verified backup')
-        check_shrink_target(sectors, state['p43_usage'])
-        stage_tools(session, runtime)
-        stage(session, archive, 'kit.tar')
-        stage(session, work / 'kernel', 'kernel.fit')
-        session.call('authorize')
-        session.call('shrink', sectors)
-        refreshed = transaction_gpt(session, original, installed, work)
-        check_public_parts(session, installed.parts)
-        session.call('invalidate-kernel')
-        write_remote(session, 45, 0, work / 'root')
-        data = call_json(session, 'format-data') if 46 in installed.parts else None
-        write_remote(session, 44, 0, work / 'kernel')
-        session.call('verify-payload')
-        overlay = call_json(session, 'overlay-install')
-        if overlay['prefix_bytes'] != state['overlay']['prefix_bytes'] or overlay['prefix_sha256'] != state['overlay']['prefix_sha256']:
-            raise ValueError('SquashFS prefix changed')
-        receipt = dict(version=1, partitions=installed.parts,
-                       partition_refresh=refreshed.refresh, data=data,
-                       sysupgrade_sha256=expected, overlay=overlay,
-                       gpt_front_sha256=hashlib.sha256(installed.front).hexdigest(),
-                       gpt_back_sha256=hashlib.sha256(installed.back).hexdigest())
-        if directory is not None:
-            name = 'device-installed.json'
-            if (Path(directory) / name).exists():
-                name = 'device-installed-' + os.urandom(4).hex() + '.json'
-            write_json(Path(directory) / name, receipt)
-        return receipt
+def device_install(session, operation):
+    metadata, original = operation.saved
+    runtime, directory, work = operation.runtime, operation.backup, operation.work
+    installed = plan_install_layout(original, operation.fit, work / 'root', *operation.sizes)
+    sectors = installed.parts[43]['size']
+    state = device_inspect(session, runtime, verify_hashes=False, for_install=True)
+    if state['state'] != 'stock' or max(state['partitions']) != 43:
+        raise ValueError('device differs from stock layout, or existing kit; run device-rollback first')
+    if metadata is not None:
+        saved = {k: v for k, v in metadata['device'].items() if k not in ('protected', 'p26_fota')}
+        live = {k: json.loads(json.dumps(state))[k] for k in saved}
+        if live != saved:
+            raise ValueError('device differs from backup, or existing kit; run device-rollback first')
+        # Usage/superblock probes do not detect all changes to user_data.
+        # Keep the verified backup tied to the bytes about to be shrunk.
+        current = session.call('hash', 43, 0, original.parts[43]['size'] * SECTOR)[0].decode()
+        if current != metadata['files']['p43.bin']['sha256']:
+            raise ValueError('user_data differs from the verified backup')
+    check_shrink_target(sectors, state['p43_usage'])
+    stage_tools(session, runtime)
+    stage(session, operation.archive, 'kit.tar')
+    stage(session, work / 'kernel', 'kernel.fit')
+    session.call('authorize')
+    session.call('shrink', sectors)
+    refreshed = transaction_gpt(session, original, installed, work)
+    check_public_parts(session, installed.parts)
+    session.call('invalidate-kernel')
+    write_remote(session, 45, 0, work / 'root')
+    data = call_json(session, 'format-data') if 46 in installed.parts else None
+    write_remote(session, 44, 0, work / 'kernel')
+    session.call('verify-payload')
+    overlay = call_json(session, 'overlay-install')
+    if overlay['prefix_bytes'] != state['overlay']['prefix_bytes'] or overlay['prefix_sha256'] != state['overlay']['prefix_sha256']:
+        raise ValueError('SquashFS prefix changed')
+    receipt = dict(version=1, partitions=installed.parts,
+                   partition_refresh=refreshed.refresh, data=data,
+                   sysupgrade_sha256=operation.params['sha256'], overlay=overlay,
+                   gpt_front_sha256=hashlib.sha256(installed.front).hexdigest(),
+                   gpt_back_sha256=hashlib.sha256(installed.back).hexdigest())
+    if directory is not None:
+        name = 'device-installed.json'
+        if (Path(directory) / name).exists():
+            name = 'device-installed-' + os.urandom(4).hex() + '.json'
+        write_json(Path(directory) / name, receipt)
+    return receipt
 
 
-def device_rollback(session, directory, runtime):
-    metadata, original = checked_device_backup(directory)
+def device_rollback(session, directory, runtime, saved):
+    metadata, original = saved
     installer_layout(original, installed=False)
     info = call_json(session, 'info')
     if info['bytes'] != metadata['device']['bytes']:
@@ -507,39 +504,37 @@ def squashfs_clear_extent(root, capacity):
     return offset, min(MIB, capacity - offset)
 
 
-def device_reflash(session, package, expected, runtime):
-    with tempfile.TemporaryDirectory(prefix='air6-reflash-') as tmp:
-        work = Path(tmp)
-        extract_upgrade(package, expected, work)
-        info, windows = device_layout(session)
-        parts = installed_layout(windows)
-        check_loader_target(info, session.call('read', 1, 2048, 512)[0])
-        if (work / 'kernel').stat().st_size > parts[44]['size'] * SECTOR:
-            raise ValueError(f"FIT requires {(work / 'kernel').stat().st_size} bytes; kernel region has {parts[44]['size'] * SECTOR}")
-        offset, count = squashfs_clear_extent(work / 'root', parts[45]['size'] * SECTOR)
-        kit = runtime_kit(runtime)
-        stage(session, kit, 'kit.tar')
-        if call_json(session, 'overlay-verify').get('installed') is not True:
-            raise ValueError('Reflash requires the matching loader already installed in Slot B')
-        stage(session, work / 'kernel', 'kernel.fit')
-        session.call('authorize')
-        session.call('invalidate-kernel')
-        write_remote(session, 45, 0, work / 'root')
-        blank = work / 'clear-overlay'
-        with open(blank, 'xb') as stream:
-            stream.write(bytes(count))
-        write_remote(session, 45, offset, blank)
-        write_remote(session, 44, 0, work / 'kernel')
-        session.call('verify-payload')
-        after_windows = disk_windows(session, info['bytes'])
-        if windows.front != after_windows.front or windows.back != after_windows.back:
-            raise ValueError('reflash changed GPT')
-        # A maintenance boot consumes a retry. Rearm the newly verified image
-        # through the existing explicit slot operation, not the boot loader.
-        boot_slot = device_boot_slot(session, 'b')
-        return {'reflashed': True, 'boot_slot': boot_slot, 'sysupgrade_sha256': expected,
-                'p44_sha256': digest(work / 'kernel'), 'root_sha256': digest(work / 'root'),
-                'cleared_offset': offset, 'cleared_bytes': count, 'gpt_unchanged': True}
+def device_reflash(session, operation):
+    work, expected = operation.work, operation.params['sha256']
+    info, windows = device_layout(session)
+    parts = installed_layout(windows)
+    check_loader_target(info, session.call('read', 1, 2048, 512)[0])
+    if (work / 'kernel').stat().st_size > parts[44]['size'] * SECTOR:
+        raise ValueError(f"FIT requires {(work / 'kernel').stat().st_size} bytes; kernel region has {parts[44]['size'] * SECTOR}")
+    offset, count = squashfs_clear_extent(work / 'root', parts[45]['size'] * SECTOR)
+    kit = operation.archive
+    stage(session, kit, 'kit.tar')
+    if call_json(session, 'overlay-verify').get('installed') is not True:
+        raise ValueError('Reflash requires the matching loader already installed in Slot B')
+    stage(session, work / 'kernel', 'kernel.fit')
+    session.call('authorize')
+    session.call('invalidate-kernel')
+    write_remote(session, 45, 0, work / 'root')
+    blank = work / 'clear-overlay'
+    with open(blank, 'xb') as stream:
+        stream.write(bytes(count))
+    write_remote(session, 45, offset, blank)
+    write_remote(session, 44, 0, work / 'kernel')
+    session.call('verify-payload')
+    after_windows = disk_windows(session, info['bytes'])
+    if windows.front != after_windows.front or windows.back != after_windows.back:
+        raise ValueError('reflash changed GPT')
+    # A maintenance boot consumes a retry. Rearm the newly verified image
+    # through the existing explicit slot operation, not the boot loader.
+    boot_slot = device_boot_slot(session, 'b')
+    return {'reflashed': True, 'boot_slot': boot_slot, 'sysupgrade_sha256': expected,
+            'p44_sha256': digest(work / 'kernel'), 'root_sha256': digest(work / 'root'),
+            'cleared_offset': offset, 'cleared_bytes': count, 'gpt_unchanged': True}
 
 
 def device_boot_slot(session, slot):
