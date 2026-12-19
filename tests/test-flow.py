@@ -467,6 +467,23 @@ def main(args):
                     stream.seek(2048); stream.write(control)
                     stream.seek(2066); stream.write(b'\x01')
                 print('PASS retry 3/4 and unsupported BCAB refused without kernel or misc writes', flush=True)
+                devices = fixture / 'proc/devices'
+                dev = fixture / 'sys/class/kexec/kexec/dev'
+                original = devices.read_text()
+                for number, listing in (
+                        ('240:0', '1240 kexec\n'), ('240:0', '240 kexec2\n'),
+                        ('240:0', '240 kexec'), ('240:0', '\nBlock devices:\n240 kexec\n'),
+                        ('240:1', '240 kexec\n'), ('0:0', '0 kexec\n'),
+                        ('4096:0', '4096 kexec\n'), ('240:0x', '240 kexec\n')):
+                    devices.write_text('Character devices:\n' + listing)
+                    dev.write_text(number + '\n')
+                    (fixture / 'events').write_text('')
+                    run(target / 'air6-stock-s00', expected=1, env=env, capture=True)
+                    assert 'real-kexec-load-succeeded' not in (fixture / 'events').read_text()
+                    assert not (fixture / 'sys/module/kexec_mod').exists()
+                dev.write_text('240:0\n')
+                devices.write_text('Character devices:\n  1 mem\n  240 kexec\n\nBlock devices:\n')
+                print('PASS character major, minor and registration boundaries', flush=True)
                 for failure in ('malformed', 'timeout'):
                     started = time.monotonic()
                     run(target / 'air6-stock-s00', expected=1,
@@ -481,6 +498,7 @@ def main(args):
                         assert 1.8 <= elapsed < 10, elapsed
                     (fixture / 'events').write_text('')
                 print('PASS malformed and timed-out procd RPCs unloaded the kernel and preserved the kernel partition', flush=True)
+                devices.write_text(original)
                 wifi_cases(work, loop, args.kit, target, env)
                 launcher = Path('/usr/libexec/air6-autoboot')
                 created_launcher = not launcher.exists()

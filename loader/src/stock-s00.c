@@ -231,6 +231,40 @@ static int kexec(const char *operation)
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : -1;
 }
 
+static unsigned int kexec_major(const char *dev)
+{
+	char *end;
+
+	if (!isdigit((unsigned char)*dev))
+		return 0;
+	unsigned long number = strtoul(dev, &end, 10);
+	if (number > 4095 || strcmp(end, ":0"))
+		return 0;
+	return (unsigned int)number;
+}
+
+/* /proc/devices lists character and block majors in separate sections. */
+static bool registered_kexec(const char *devices, unsigned int number)
+{
+	const char header[] = "Character devices:\n";
+	char expected[32];
+
+	if (strncmp(devices, header, sizeof(header) - 1))
+		return false;
+	snprintf(expected, sizeof(expected), "%u kexec\n", number);
+	const char *line = devices + sizeof(header) - 1;
+	while (*line && strncmp(line, "Block devices:", 14)) {
+		line += strspn(line, " \t");
+		if (!strncmp(line, expected, strlen(expected)))
+			return true;
+		line = strchr(line, '\n');
+		if (!line)
+			break;
+		line++;
+	}
+	return false;
+}
+
 static int stage_kexec(void)
 {
 	struct air6_storage current;
@@ -249,21 +283,21 @@ static int stage_kexec(void)
 	    /* The external module creates this attribute during initialization. */
 	    equals("/sys/kernel/kexec_loaded", "0") ||
 	    text("/sys/class/kexec/kexec/dev", dev, sizeof(dev))) return -1;
-	unsigned int maj, min; char extra;
-	if (sscanf(dev, "%u:%u%c", &maj, &min, &extra) != 2 || !maj || maj > 4095 || min) return -1;
-	char devices[8192], expected[64];
-	snprintf(expected, sizeof(expected), "%u kexec\n", maj);
+	unsigned int maj = kexec_major(dev);
+	char devices[8192];
 	ssize_t length = read_file("/proc/devices", devices, sizeof(devices) - 1);
-	if (length < 0) return -1;
+	if (!maj || length < 0)
+		return -1;
 	devices[length] = 0;
-	if (!strstr(devices, expected)) return -1;
+	if (!registered_kexec(devices, maj))
+		return -1;
 	/* /dev is private to this mount namespace. */
 	if (mount("tmpfs", "/dev", "tmpfs", MS_NOSUID | MS_NOEXEC, "mode=0755") ||
 	    mknod("/dev/null", S_IFCHR | 0600, makedev(1, 3)) ||
 	    mknod("/dev/console", S_IFCHR | 0600, makedev(5, 1)) ||
 	    mknod("/dev/zero", S_IFCHR | 0600, makedev(1, 5)) ||
 	    mknod("/dev/urandom", S_IFCHR | 0600, makedev(1, 9)) ||
-	    mknod("/dev/kexec", S_IFCHR | 0600, makedev(maj, min))) return -1;
+	    mknod("/dev/kexec", S_IFCHR | 0600, makedev(maj, 0))) return -1;
 	load_attempted = 1;
 	if (kexec("-l") || equals("/sys/kernel/kexec_loaded", "1") ||
 	    text("/sys/module/air6_mdma_footprint/parameters/physical", second, sizeof(second)) ||
