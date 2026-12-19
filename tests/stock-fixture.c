@@ -234,6 +234,9 @@ int execvp(const char *name, char *const args[])
 		}
 		closedir(dir); fflush(stdout); _exit(0);
 	}
+	const char *fault = getenv("AIR6_FAIL_COMMAND");
+	if (fault && !strcmp(fault, base))
+		_exit(1);
 	if (!strcmp(base, "insmod") || !strcmp(base, "rmmod")) {
 		note(base);
 		const char *module = strrchr(args[1], '/'); module = module ? module + 1 : args[1];
@@ -326,6 +329,8 @@ int ioctl(int fd, int request, ...)
 			note("nonzero-kaslr-seed-in-kexec-load");
 			long result = next_syscall(SYS_kexec_load, load->entry, (unsigned long)load->count, load->segments, load->flags);
 			if (!result) note("real-kexec-load-succeeded");
+			if (!result && getenv("AIR6_CHANGE_MDMA"))
+				put("/sys/module/air6_mdma_footprint/parameters/physical", "changed\n");
 			return (int)result;
 		}
 		if (request == 0x45584543) {

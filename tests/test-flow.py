@@ -202,6 +202,41 @@ def wifi_fixture(root, pad, recovered):
     return primary[0], primary[1], gpio, pci
 
 
+def failure_cases(work, loop, kit, target, env):
+    root = work / 'hardware'
+    for case, status in (('mdma', 1), ('rmmod', 2), ('changed', 1),
+                         ('mount', 2), ('usb', 2), ('report', 2)):
+        shutil.rmtree(root)
+        fixtures(work, loop, kit)
+        options = env.copy()
+        if case == 'mdma':
+            put(root, 'parameters/air6_mdma_footprint/parameters/physical', 'invalid')
+        elif case == 'changed':
+            options['AIR6_CHANGE_MDMA'] = '1'
+        elif case == 'usb':
+            (root / 'sys/bus/platform/drivers/xhci-mtk/unbind').unlink()
+        elif case == 'report':
+            put(root, 'parameters/air6_power_retire/parameters/report', 'invalid')
+        else:
+            options['AIR6_FAIL_COMMAND'] = case
+
+        log = run(target / 'air6-stock-s00', expected=status, env=options, capture=True)
+        events = (root / 'events').read_text().splitlines()
+        assert 'unattended-transfer-reached' not in events, log
+        assert ('real-kexec-load-succeeded' in events) == (case != 'mdma'), log
+        assert ('kexec-unloaded' in events) == (case in ('changed', 'rmmod')), log
+        if status == 1:
+            assert not list((root / 'sys/module').iterdir()), log
+            assert 'ethernet-down' in events, log
+        elif case == 'rmmod':
+            assert 'cleanup incomplete' in log, log
+        else:
+            assert 'recovery required after handoff attempt' in log, log
+            run(target / 'kexec', '-c', '-u')
+        assert Path('/sys/kernel/kexec_loaded').read_text().strip() == '0'
+        print(f'PASS refusal and recovery ({case})', flush=True)
+
+
 def wifi_cases(work, loop, kit, target, env):
     cold, warm = 0x0004a400, 0x000ce400
     root = work / 'hardware'
@@ -499,6 +534,7 @@ def main(args):
                     (fixture / 'events').write_text('')
                 print('PASS malformed and timed-out procd RPCs unloaded the kernel and preserved the kernel partition', flush=True)
                 devices.write_text(original)
+                failure_cases(work, loop, args.kit, target, env)
                 wifi_cases(work, loop, args.kit, target, env)
                 launcher = Path('/usr/libexec/air6-autoboot')
                 created_launcher = not launcher.exists()
