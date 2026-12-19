@@ -308,7 +308,7 @@ class Operation:
             self.recovery = device.checked_device_backup(Path(params['recovery_backup']).expanduser())
         rows = device.runtime_manifest(runtime)
         tools = ['air6-device-agent']
-        if 43 in self.inputs or action in ('inspect', 'setup', 'install', 'rollback', 'format-data'):
+        if 43 in self.inputs or action in ('inspect', 'backup', 'setup', 'install', 'rollback', 'format-data'):
             tools.extend(('e2fsck', 'resize2fs', 'mke2fs'))
         if action == 'loader-update' and not params.get('dry_run'):
             tools.append('e2fsck')
@@ -336,10 +336,10 @@ class Operation:
         _, original = device.device_layout(session)
         planned = device.plan_install_layout(original, self.fit, self.work / 'root', *self.sizes)
         device.check_shrink_target(planned.parts[43]['size'], state['p43_usage'])
-        saved = device.device_backup(session, self.backup)
+        saved = device.device_backup(session, self.backup, self.runtime)
         if saved['kind'] != backup.STOCK or any(saved['device'][k] != state[k]
                 for k in ('gpt_front_sha256', 'gpt_back_sha256', 'slot', 'stock', 'kernel')):
-            raise ValueError('Expected a stock backup')
+            raise ValueError('Stock backup not qualified. Keep the snapshot and the original pre-install backup.')
         finished('backup')
         if self.params['prevent_updates']:
             device.device_fota(session, 'disable')
@@ -435,7 +435,7 @@ class Operation:
         if action == 'setup':
             return self.setup(session, finished)
         if action == 'backup':
-            result = device.device_backup(session, self.backup)
+            result = device.device_backup(session, self.backup, self.runtime)
             return {'version': result['version'], 'files': len(result['files']), 'kind': result['kind'],
                     'warnings': plan(action, p)['warnings']}
         if action == 'install':

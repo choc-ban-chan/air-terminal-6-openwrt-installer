@@ -78,6 +78,12 @@ class Policy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     maintenance.check_format(n, path, dict(raw_bytes=4096, squashfs_prefix_bytes=65536))
 
+    def test_failed_stock_data_cannot_be_selected(self):
+        data = {'device': {'p43_checked': False}}
+        op = SimpleNamespace(saved=(data, None), params={'target': 'p43'}, action='selective-restore')
+        with self.assertRaisesRegex(ValueError, 'failed'):
+            maintenance.prepare(op, None)
+
     def test_external_boot_extent(self):
         header = bytearray(4096)
         header[:8] = b'ANDROID!'

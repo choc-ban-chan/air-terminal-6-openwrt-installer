@@ -90,6 +90,8 @@ def prepare(operation, resolve):
     data, _ = operation.saved
     params = operation.params
     parts = selection(operation.action, params)
+    if 43 in parts and data['device'].get('p43_checked') is False:
+        raise ValueError('Saved p43 failed its stock check. Keep the original pre-install backup.')
     inputs = {}
     for n in parts:
         key = f'p{n}'

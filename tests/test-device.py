@@ -266,18 +266,21 @@ class DeviceTest(unittest.TestCase):
                 prefix = b'synthetic stock prefix'
                 stock = prefix + b'synthetic original overlay'
                 (work / 'p39.bin').write_bytes(stock)
-                (work / 'p43.bin').write_bytes(b'synthetic stock data')
+                header = bytearray(4096)
+                header[1080:1082] = b'\x53\xef'
+                struct.pack_into('<I', header, 1028, 4)
+                (work / 'p43.bin').write_bytes(header)
                 protected = {str(n): hashlib.sha256(str(n).encode()).hexdigest() for n in range(1, 43)}
                 protected['39'] = hashlib.sha256(stock).hexdigest()
-                metadata = {'device': {'bytes': original.total, 'protected': protected,
+                metadata = {'kind': 'pre-install-stock', 'device': {'bytes': original.total, 'protected': protected,
                                       'overlay': {'prefix_bytes': len(prefix), 'prefix_sha256': hashlib.sha256(prefix).hexdigest()}},
                             'files': {'p39.bin': {'bytes': len(stock), 'sha256': protected['39']},
-                                      'p43.bin.gz': {'raw_sha256': device.digest(work / 'p43.bin')}}}
+                                      'p43.bin.gz': {'raw_bytes': 4096, 'raw_sha256': device.digest(work / 'p43.bin')}}}
                 fota = b"config fota 'config'\n option enabled '1'\n"
                 a = dict(probe, config_sha256=hashlib.sha256(fota).hexdigest(), enabled=1)
                 metadata['device']['fota'] = {'a': a, 'b': metadata['device']['overlay']}
                 metadata['files'] = {'p39.bin.gz': {'raw_sha256': protected['39']},
-                                     'p43.bin.gz': {'raw_sha256': device.digest(work / 'p43.bin')}}
+                                     'p43.bin.gz': {'raw_bytes': 4096, 'raw_sha256': device.digest(work / 'p43.bin')}}
                 before = dict(protected, **{'1': 'd' * 64, '39': 'e' * 64})
                 if case != 'unchanged':
                     before['26'] = 'f' * 64

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Device transactions independent of CLI, stdout and host operating system."""
+import gzip
 import hashlib
 import io
 import json
@@ -101,7 +102,26 @@ def device_inspect(session, runtime=None, require_slot_b=True, *, for_install=Fa
     return state
 
 
-def device_backup(session, directory):
+def stock_data_checked(session, directory, size, runtime):
+    # Run last. A failed read-only check terminates the agent, but the captured
+    # files can still be published locally as a maintenance snapshot.
+    with gzip.open(directory / 'p43.bin.gz', 'rb') as stream:
+        header = stream.read(2048)
+    try:
+        backup.check_stock_data(header, size)
+    except ValueError:
+        return False
+    stage_tools(session, runtime or Path(__file__).resolve().parents[1] / 'installer-runtime/bin')
+    try:
+        session.call('check43')
+    except ValueError as error:
+        if str(error) != 'device agent refused: restored p43 check failed':
+            raise
+        return False
+    return True
+
+
+def device_backup(session, directory, runtime=None):
     directory = Path(directory)
     counter = session.call('write-count')[0]
     state, windows = device_state(session, False, False)
@@ -138,6 +158,10 @@ def device_backup(session, directory):
         raise ValueError('device changed during backup')
     if state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
         raise ValueError('Slot B prefix changed during backup')
+    if kind == backup.STOCK:
+        state['p43_checked'] = stock_data_checked(session, directory, sizes['p43'], runtime)
+        if not state['p43_checked']:
+            kind = backup.SNAPSHOT
     data = {'version': 1, 'kind': kind, 'device': state, 'files': files}
     backup.finish(directory, data)
     return data
@@ -408,6 +432,12 @@ def device_install(session, operation):
 def device_rollback(session, directory, runtime, saved, images):
     metadata, original = saved
     installer_layout(original, installed=False)
+    path = images / 'p43.bin'
+    size = metadata['files']['p43.bin.gz']['raw_bytes']
+    if metadata['kind'] != backup.STOCK or path.stat().st_size != size:
+        raise ValueError('Expected a full pre-install stock p43 image')
+    with path.open('rb') as stream:
+        backup.check_stock_data(stream.read(2048), size)
     info, current = device_layout(session)
     if info['bytes'] != metadata['device']['bytes']:
         raise ValueError('rollback disk geometry differs')

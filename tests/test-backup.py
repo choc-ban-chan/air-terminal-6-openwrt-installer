@@ -5,14 +5,17 @@ import hashlib
 import io
 import tempfile
 import gzip
+import struct
 import sys
 import unittest
+from unittest.mock import Mock, patch
 from email.message import Message
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
 from device_transport import PayloadHash, receive
 import backup
+import device
 
 
 class TransferTest(unittest.TestCase):
@@ -55,6 +58,30 @@ class TransferTest(unittest.TestCase):
 
 
 class ArchiveTest(unittest.TestCase):
+    def test_stock_data_eligibility(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(device, 'stage_tools'):
+            folder = Path(tmp)
+            path = folder / 'p43.bin.gz'
+            session = Mock()
+            data = bytearray(4096)
+            for blocks, free, shift, high in ((0, 0, 0, 0), (2, 0, 0, 0), (5, 0, 0, 0),
+                                              (4, 5, 0, 0), (4, 0, 7, 0), (4, 0, 0, 1)):
+                for offset, value in zip((4, 12, 24, 336), (blocks, free, shift, high)):
+                    struct.pack_into('<I', data, 1024 + offset, value)
+                path.write_bytes(gzip.compress(data))
+                self.assertFalse(device.stock_data_checked(session, folder, len(data), folder))
+                data[1080:1082] = b'\x53\xef'
+            session.call.assert_not_called()
+            struct.pack_into('<I', data, 1360, 0)
+            path.write_bytes(gzip.compress(data))
+            self.assertTrue(device.stock_data_checked(session, folder, len(data), folder))
+            session.call.assert_called_once_with('check43')
+            session.call.side_effect = ValueError('device agent refused: restored p43 check failed')
+            self.assertFalse(device.stock_data_checked(session, folder, len(data), folder))
+            session.call.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                device.stock_data_checked(session, folder, len(data), folder)
+
     def test_corruption_and_length(self):
         data = b'x' * 65536 + b'y' * 23
         def send(output, raw):

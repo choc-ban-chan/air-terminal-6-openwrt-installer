@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import struct
 import zlib
 from pathlib import Path
 
@@ -123,7 +124,17 @@ def sync_directory(directory):
                 os.close(fd)
 
 
-def unpack(path, row, size, output=None):
+def check_stock_data(header, size):
+    # A failed split can leave a smaller filesystem inside a stock-sized p43.
+    sb = header[1024:2048]
+    if len(sb) != 1024 or sb[56:58] != b'\x53\xef':
+        raise ValueError('Expected a stock p43 ext4 superblock')
+    blocks, free, shift, high = (struct.unpack_from('<I', sb, i)[0] for i in (4, 12, 24, 336))
+    if high or shift > 6 or free > blocks or not blocks or blocks << (10 + shift) != size:
+        raise ValueError('Invalid stock p43 ext4 extent')
+
+
+def unpack(path, row, size, output=None, *, stock_data=False):
     if size != row['raw_bytes']:
         raise ValueError('unexpected backup size')
     prefix = row.get('squashfs_prefix_bytes')
@@ -137,6 +148,8 @@ def unpack(path, row, size, output=None):
                 block = source.read(min(left, MIB))
                 if not block:
                     raise ValueError('short backup image')
+                if stock_data and left == size:
+                    check_stock_data(block, size)
                 raw.update(block)
                 if output is not None:
                     output.write(block)
@@ -187,6 +200,8 @@ def verify_images(directory, data, manifest, restore_to):
            for key in ('front', 'back')) or state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
         raise ValueError('backup GPT or prefix metadata differs')
     stock = max(parts) == 43 and state['overlay']['installed'] is False
+    if stock and state.get('p43_checked') is False:
+        stock = False
     if stock != (data['kind'] == STOCK):
         raise ValueError('backup type or identity differs')
     for key, size in sizes.items():
@@ -202,9 +217,10 @@ def verify_images(directory, data, manifest, restore_to):
                     probe['enabled'] not in (0, 1) or not all(re.fullmatch('[0-9a-f]{64}', probe[k])
                         for k in ('config_sha256', 'other_files_sha256')):
                 raise ValueError('backup FOTA records differ')
+        stock_data = key == 'p43' and data['kind'] == STOCK
         if restore_to and key in ('p39', 'p43'):
             with private_file(restore_to / (key + '.bin')) as out:
-                unpack(directory / name, row, size, out)
+                unpack(directory / name, row, size, out, stock_data=stock_data)
         else:
-            unpack(directory / name, row, size)
+            unpack(directory / name, row, size, stock_data=stock_data)
     return data, windows
