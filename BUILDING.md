@@ -130,9 +130,10 @@ Each slot tracks three fields: `priority`, `retry`, and `success`.
 3. **Stock Slot B failure (A/B hardware fallback)**  
    - The installer retains the signed Slot A image and bootloaders. Recovery from a failed Slot B boot depends on LK and a working Slot A.
 
-4. **Maintenance shell & reflash re-arming**  
+4. **Maintenance shell and explicit retry reset**
    - Warm entry into the stock early shell (`init=/bin/sh`) can also consume a retry without clearing it.
-   - After `device-reflash` verifies the new FIT, rootfs, and unchanged GPT, the installer explicitly runs Slot B selection (`b_priority=15`, `b_retry=0`) so the next boot starts the newly flashed OpenWrt image directly.
+   - Reflash preserves the current preference and both retry counters. Only setup and explicit `device-boot-slot` can change BCAB. Selecting the preferred slot again clears outstanding retries on both successful slots. An identical sector needs no write.
+   - `installer/boot.py` models the first 20 bytes checked by S00. Both slots must be successful. With B preferred, A retry must be zero and B retry at S00 must be at most two. A cold boot preserves the count. A warm restart normally adds one. A count of four risks a slot switch. The prediction covers BCAB only. The reset reason, installed loader and payload can still prevent handoff.
 
 ---
 
@@ -165,8 +166,7 @@ The host checks exact read lengths and compares the digest before success.
 
 The agent reports the active stock slot, firmware version and kernel release.
 Setup and reflash require Slot B 1.01.46 on Linux 5.4.238. Before modifying
-storage, the installer predicts the BCAB record after selecting B and the
-next LK increment. It refuses both an unsuccessful slot and unsupported
+storage, the installer predicts cold and warm BCAB outcomes for the planned action. It refuses both an unsuccessful slot and unsupported
 padding. Setup checks the disk layout and shrink limit before changing the
 auto-update setting. Read-only inspection remains available on either slot.
 
@@ -178,11 +178,11 @@ on a read-only view of the Slot B overlay before authorizing writes.
 Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 
 - **`device_inspect`**: Reads GPT, `misc` BCAB, `p39` overlay state, and `p43` usage (`resize2fs -f -P`).
-- **`device_backup`** saves the primary and backup GPT windows, both eMMC boot areas and p1–43 except p2 (expdb, hash only). The 46 gzip images include both stock slots and user data. The installer reads each compressed file back, writes `manifest.json` with sizes and raw, stored and immutable prefix SHA-256 values, then publishes `SHA256SUMS`. Keep these private. The checksums detect damage and mixed files. They cannot authenticate an untrusted backup.
+- **`device_backup`** saves the primary and backup GPT windows, both eMMC boot areas and p1–43 except p2 (expdb, geometry only). The 46 gzip images include both stock slots and user data. The installer reads each compressed file back, writes `manifest.json` with sizes and raw, stored and immutable prefix SHA-256 values, then publishes `SHA256SUMS`. Keep these private. The checksums detect damage and mixed files. They cannot authenticate an untrusted backup.
 - **`device-setup`** saves a fresh stock backup before any FOTA edit, checks protected regions and hashes all of p43 again before shrinking it. Installed snapshots cannot substitute for this backup.
 - **`device-loader-update`** exports and checks the installed kit against the supported releases. A confirmed change saves the prior kit to a new host directory, stages the runtime beside the original and exchanges the directories on ext4 with `renameat2(RENAME_EXCHANGE)`. It checks the result read-only, including the launcher, service link, prefix and unrelated overlay files. If interrupted, keep the backup and inspect both directories before attempting recovery. There is no automatic rollback.
 - **`device_install`**: Runs `e2fsck`, shrinks `p43` with `resize2fs -f`, applies the 6-sector GPT split, writes and readback-verifies the FIT in `p44` and rootfs in `p45`, formats `p46` (if 4-partition), and installs `kit.tar` into `p39`'s writable overlay without modifying its SquashFS prefix.
-- **`device_reflash`**: Writes and readback-verifies `p44` and `p45`, zeroes up to 1 MiB past the SquashFS end to reset the OpenWrt overlay, and rearms Slot B after verification. Stock firmware and `p46` are untouched.
+- **`device_reflash`**: Writes and readback-verifies `p44` and `p45`, zeroes up to 1 MiB past the SquashFS end to reset the OpenWrt overlay, and verifies unchanged GPT and BCAB. Stock firmware and `p46` are untouched.
 - **`device_format_data`**: Reformats `p46` with `mke2fs` and verifies GPT is unchanged.
 - **`device_boot_slot`**: Updates only the `priority` and `retry` bytes in `p1` (`misc`) offset `2048` and verifies readback.
 - **`device_fota`**: Mounts `p26` and `p39` overlays and toggles only the single `option enabled '0'|'1'` byte in `/upper/etc/config/fota`.
@@ -193,6 +193,31 @@ Neither reflash nor normal OpenWrt sysupgrade replaces the loader.
 ## 4. Manual Installation & Custom Layouts
 
 The boot loader resolves `openwrt_kernel` and `openwrt_rootfs` by GPT partition name and reads the live `PARTUUID` at boot, so custom layouts and manual installation are supported.
+
+### Recovery qualification
+
+The normal RAM binary omits the full stock partition writer. The normal host
+allowlist is empty for selective restore, external stock images and Slot A
+payload or loader repair. There is no command-line or Web override. Never
+ship a qualification binary. `device-image-write --target openwrt` uses only
+the verified paired sysupgrade path. A single FIT or root image is rejected.
+
+For offline tests, use the disposable ARM64 VM procedure below. Build a
+separate copy of the agent with `-DAIR6_RECOVERY_TEST`, in its own runtime
+with a separately generated SHA256SUMS. The VM-only test adapter enables
+the corresponding host paths for `tests/test-recovery-flow.py`. It takes
+`--runtime`, `--device-fixture`, `--sysupgrade` and `--previous` (earlier
+kit.tar). Run in a private mount namespace with loopback only. Keep the
+ordinary runtime for all existing regressions.
+
+`installer/maintenance.py` checks the surviving stock boot chain, calibration,
+GPT and selected full extents against one trusted same-device backup. The
+surviving slot must be running, preferred and explicitly confirmed healthy.
+The tests cover Android v2 and ext4/SquashFS fixtures. External stock input
+must exactly match the corresponding saved partition. No signature is checked.
+The agent compares the preimage again, writes each changed root before its
+boot image, flushes and hashes the full extent. No automatic retry or rollback
+occurs after interruption. Recover from the preserved stock shell.
 
 ### Persistent kit files (Slot B writable overlay `p39` under `upper/`)
 

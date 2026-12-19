@@ -52,7 +52,15 @@ A clean reinstall requires a matching loader. The CLI can update a recognized lo
 - **Windows**  
   Run **`Start Installer (Windows).bat`** *(requires Python 3.9+ installed)*.
 - **Linux**  
-  Run **`installer/air6-web-ui.py`** with Python 3.9+.
+  Run **`Start Installer (Linux).sh`** with Python 3.9+.
+
+Use the complete offline package. A source-only checkout lacks the runtime.
+On macOS, check the package origin before opening it and install Python if
+the system asks for developer tools. On Windows, install the USB UART driver
+and allow the transfer only on the isolated Ethernet link. If the link is
+down and the static IPv4 address is missing, enter it manually or refresh
+after link-up. On Linux, check serial group permissions (dialout or uucp),
+ModemManager and local firewall rules.
 
 Keep the terminal window open while using the browser UI.  
 You can switch between **EN** and **日本語** in the top-right corner.
@@ -227,7 +235,11 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
 
 Stock recovery requires a version 1 pre-install backup. It erases OpenWrt and p46 data, retains current NV and restores the Slot B overlay, p43, GPT and original automatic update settings. Maintenance snapshots exclude p44–46.
 
-A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It leaves the loader in place.
+A clean reinstall checks the installed loader before changing the kernel FIT or rootfs. It preserves the loader, preferred slot and both retry counts. Use `device-boot-slot --slot b` separately to select B or reset retries. Retry counts start at zero. A warm restart can reach stock B at three, or risk a slot switch at four. Review cold and warm predictions before rebooting.
+
+`--plan` is offline. `--live-plan` on a write command connects without authorizing a write. Pass its `plan_digest` back with `--plan-digest` and the same inputs to reject a changed plan. The paired `device-image-write --target openwrt` path also requires this digest and `--recovery-slot a` to confirm independent recovery. Use only a trusted sysupgrade image and checksum. No signature is verified. Selective restore, external stock images and Slot A repair are disabled pending hardware tests.
+
+Exit 6 means a write may have begun. Keep power connected, retain the backup and inspect the layout and boot state before recovery. Never retry automatically. Keep earlier development backups with their original installer. The current manifest keeps expdb geometry only.
 Run `python3 installer/air6-install.py --help` for full options, including offline disk-image subcommands.
 
 ---
