@@ -138,15 +138,23 @@ def public_result(value):
     return {key: public_result(item) for key, item in value.items() if key not in private}
 
 
-def failure(error, message=None, write_started=False):
-    message = message or str(error)
+def failure(error, message=None, write_started=False, *, last_write=None):
+    message = message or str(error) or 'Operation interrupted'
     if isinstance(error, OSError) and error.filename:
         message = error.strerror or 'File operation failed'
     message = message.replace(str(Path.home()), '~')
     message = re.sub(r'(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{32,}', '[redacted]', message)
+    last_write = last_write or {}
+    gpt = last_write.get('target') == 'GPT' or 'GPT' in message
     if write_started:
         code, category = 'write_uncertain', 'write_or_readback_failed'
-        hint = 'Do not retry or reboot blindly. Keep power and the backup. Inspect boot control and storage from the healthy stock shell before recovery.'
+        hint = ('Write outcome unknown. Keep power on and preserve the original backup. '
+                'Do not retry, reboot or run rollback automatically. '
+                'Inspect boot control and storage from the healthy stock shell.')
+        if last_write.get('operation') == 'loader-update':
+            hint += ' Keep the exported kit.tar and check both air6-boot and .air6-update on p39.'
+        elif last_write.get('target') in ('p25', 'p26', 'p38', 'p39', 'p44', 'p45'):
+            hint += ' Keep the healthy stock slot active. Verify both images before any slot switch.'
     else:
         hint = 'Correct the cause and inspect again before retrying.'
         if isinstance(error, TimeoutError):
@@ -163,6 +171,10 @@ def failure(error, message=None, write_started=False):
             code, category = 'verification', 'verification_failed'
         else:
             code, category = 'refused', 'safety_refused'
+    if gpt:
+        if not write_started:
+            hint = 'Keep power on and preserve the original backup. Do not reboot or start rollback.'
+        hint += ' Compare both GPT copies. If inconsistent, use dedicated GPT recovery.'
     return dict(code=code, category=category, message=message[:1000], retryable=not write_started,
                 recovery_hint=hint, recovery=hint)
 

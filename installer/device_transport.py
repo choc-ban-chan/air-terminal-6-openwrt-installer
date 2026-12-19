@@ -79,6 +79,8 @@ class Session:
         self.resources = {}
         self.counter = 0
         self.write_started = False
+        self.last_request = self.last_write = None
+        self.readbacks = []
         self.attached = threading.Event()
         self.lock = threading.Lock()
         self.closed = False
@@ -250,16 +252,30 @@ class Session:
                 raise ValueError('another command is pending')
             self.pending = pending
         try:
+            if op != 'quit':
+                self.last_request = op
             if op in ('shrink', 'write', 'restore-part', 'restore39', 'invalidate-kernel', 'format-data',
                       'loader-update', 'boot-slot', 'fota-edit', 'overlay-install'):
+                # Keep only public operation names and extents, never protocol fields.
+                part = {'shrink': 43, 'restore39': 39, 'invalidate-kernel': 44, 'format-data': 46,
+                        'loader-update': 39, 'boot-slot': 1, 'overlay-install': 39}.get(op)
+                if op in ('write', 'restore-part'):
+                    part = args[0]
+                elif op == 'fota-edit':
+                    part = 26 if args[0] == 'a' else 39
+                self.last_write = dict(operation=op, target=f'p{part}' if part else 'GPT')
+                if op == 'write':
+                    self.last_write.update(offset=args[1], length=args[2])
                 self.write_started = True
                 self.event({'stage': 'write', 'target': op, 'can_cancel': False})
             self.commands.put((' '.join([str(self.counter)] + fields) + '\n').encode('ascii'))
             if not pending['done'].wait(timeout):
-                raise TimeoutError('device response deadline expired; retain backup and reconnect for rollback')
+                raise TimeoutError('Device response deadline expired')
             if 'error' in pending:
                 raise pending['error']
             if op in ('write', 'restore-part', 'restore39'):
+                if pending['value'][0] == args[3].encode('ascii'):
+                    self.readbacks.append(self.last_write)
                 self.event({'stage': 'readback', 'target': op, 'can_cancel': False})
             return pending['value']
         except BaseException:

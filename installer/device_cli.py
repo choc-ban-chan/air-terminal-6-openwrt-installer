@@ -2,6 +2,7 @@
 """Command-line adapter for one early-shell operation."""
 import json
 import os
+import signal
 import sys
 import tarfile
 import tempfile
@@ -64,17 +65,31 @@ def run(args, work):
 
 
 def run_session(args):
+    def interrupt(signum, frame):
+        # Let the approved transaction finish, including all readback checks.
+        session = getattr(args, '_session', None)
+        if not session or not session.write_started:
+            raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGINT, interrupt)
     try:
         with tempfile.TemporaryDirectory(prefix='air6-job-') as tmp:
             result = run(args, Path(tmp))
         print(json.dumps({'result': public_result(result)}, sort_keys=True), flush=True)
         return 0
-    except (OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
+    except (KeyboardInterrupt, OSError, ValueError, KeyError, TypeError, EOFError, tarfile.TarError) as error:
         session = getattr(args, '_session', None)
-        detail = failure(error, write_started=bool(session and session.write_started))
+        started = bool(session and session.write_started)
+        detail = failure(error, write_started=started, last_write=getattr(session, 'last_write', None))
+        if started:
+            detail.update(last_request=getattr(session, 'last_request', None),
+                          last_write=getattr(session, 'last_write', None),
+                          readbacks=getattr(session, 'readbacks', []))
         print(json.dumps({'error': detail['message'], **detail}), file=sys.stdout if args.json else sys.stderr)
         if not detail['retryable']:
             return 6
         if isinstance(error, PermissionError):
             return 3
         return 4 if isinstance(error, TimeoutError) else 1
+    finally:
+        signal.signal(signal.SIGINT, previous)

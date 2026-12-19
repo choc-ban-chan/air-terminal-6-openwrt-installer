@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Policy checks with synthetic sectors, files and HTTP-free session stubs."""
+import io
+import json
+import signal
 import struct
 import sys
 import tempfile
@@ -10,6 +13,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'installer'))
 import boot
+import device_cli
+from device_transport import Session
 import maintenance
 import operations
 
@@ -131,6 +136,58 @@ class Policy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'live plan'):
                 op.execute(session, confirmed=True)
             change.assert_not_called()
+
+    def test_cli_interrupt_and_uncertain_writes(self):
+        previous = signal.getsignal(signal.SIGINT)
+
+        def invoke(run, expected):
+            with patch.object(device_cli, 'run', side_effect=run), patch('sys.stdout', new=io.StringIO()) as out:
+                self.assertEqual(device_cli.run_session(SimpleNamespace(json=True)), expected)
+                self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+                return json.loads(out.getvalue())
+
+        def interrupt(args, work):
+            signal.raise_signal(signal.SIGINT)
+
+        self.assertTrue(invoke(interrupt, 1)['retryable'])
+        self.assertTrue(invoke(TimeoutError(), 4)['retryable'])
+
+        def finish(args, work):
+            args._session = SimpleNamespace(write_started=True)
+            interrupt(args, work)
+            return {'verified': True}
+
+        self.assertTrue(invoke(finish, 0)['result']['verified'])
+
+        def lost(args, work):
+            args._session = SimpleNamespace(write_started=True, last_write={'operation': 'loader-update'})
+            raise KeyboardInterrupt
+
+        self.assertIn('kit.tar', invoke(lost, 6)['recovery_hint'])
+        self.assertIn('dedicated GPT recovery', operations.failure(ValueError('GPT copies differ'))['recovery_hint'])
+
+        def timeout(args, work):
+            with patch('http.server.ThreadingHTTPServer'), patch('threading.Thread.start'):
+                session = args._session = Session('127.0.0.1', 0, Path(__file__))
+            def respond(command):
+                session.pending['value'] = (b'a' * 64, None)
+                session.pending['done'].set()
+            session.commands.put = respond
+            session.call('restore-part', 39, 4096, 'b'*64, 'a'*64, 'resource')
+            session.call('restore-part', 38, 4096, 'b'*64, 'c'*64, 'resource')
+            session.commands.put = Mock()
+            session.call('write', 0, 512, 512, 'a'*64, 'resource', timeout=0)
+
+        result = invoke(timeout, 6)
+        self.assertEqual(result['code'], 'write_uncertain')
+        self.assertNotIn('rollback', result['message'])
+        self.assertEqual(result['last_request'], 'write')
+        self.assertEqual(result['last_write']['target'], 'GPT')
+        self.assertEqual([item['target'] for item in result['readbacks']], ['p39'])
+        self.assertIn('dedicated GPT recovery', result['recovery_hint'])
+        self.assertNotIn('resource', str(result))
+        pair = operations.failure(TimeoutError(), write_started=True, last_write={'target': 'p26'})
+        self.assertIn('healthy stock slot', pair['recovery_hint'])
 
     def test_failure_boundary(self):
         result = operations.failure(TimeoutError('timeout'), write_started=True)
