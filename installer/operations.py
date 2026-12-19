@@ -367,8 +367,7 @@ class Operation:
             self.target = loader_update.prepare(self.runtime, params, work)
         if action in ('install', 'rollback'):
             self.saved = device.checked_device_backup(self.backup, work if action == 'rollback' else None)
-            if self.saved[0]['kind'] != backup.STOCK:
-                raise ValueError('Select a pre-install stock backup. A maintenance snapshot cannot restore stock.')
+            backup.require_stock(self.saved[0])
         if action in ('setup', 'install', 'reflash') or (action == 'image-write' and not self.inputs):
             self.archive = device.runtime_kit(runtime, kit if action in ('setup', 'install') else None)
             self.fit = device.extract_upgrade(image(params['image']), params['sha256'], work)

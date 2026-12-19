@@ -349,6 +349,21 @@ class WebTest(unittest.TestCase):
             state=web_ui.device.device_inspect(session,require_slot_b=False)
             self.assertEqual(state['boot_control']['preferred_slot'],'a')
 
+    def test_rollback_plan_checks_backup_kind_before_live_preview(self):
+        request = {'action': 'rollback', 'params': {'listen': '127.0.0.1', 'backup': str(self.work)}}
+        manifest = self.work / 'manifest.json'
+        self.assertEqual(self.post('/api/plan', request)[0], 400)
+        for raw in (b'{', b'{}', b'{"kind":"unknown"}', b' ' * (1024 * 1024 + 1)):
+            manifest.write_bytes(raw)
+            self.assertEqual(self.post('/api/plan', request)[0], 400)
+        manifest.write_text('{"kind":"pre-install-stock"}')
+        self.assertEqual(self.post('/api/plan', request)[0], 200)
+        manifest.write_text('{"kind":"maintenance-snapshot"}')
+        status, result = self.post('/api/plan', request)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['failure']['code'], 'input')
+        self.assertIn('A maintenance snapshot cannot restore stock', result['error'])
+
     def test_request_bounds_and_flow_order(self):
         self.assertEqual(self.request('POST','/api/image',raw=b'{}',headers={'Content-Type':'text/plain'})[0],415)
         for image in ('',[],{},None):

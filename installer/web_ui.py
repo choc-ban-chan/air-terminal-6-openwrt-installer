@@ -21,6 +21,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import backup
 import device
 import versions
 from device_transport import Session
@@ -570,6 +571,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif url.path == '/api/plan':
                 action = data.get('action')
                 params = normalized(action, data.get('params'))
+                if action == 'rollback':
+                    backup.preview_stock_backup(params['backup'])
                 self.reply(200, app.describe(action, params))
             elif url.path == '/api/confirm':
                 self.reply(200, app.confirmation(data.get('action'), data.get('params')))

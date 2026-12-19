@@ -180,6 +180,28 @@ def unpack(path, row, size, output=None, *, stock_data=False):
         raise ValueError('backup payload or prefix differs')
 
 
+def require_stock(data):
+    if data['kind'] != STOCK:
+        raise ValueError('Select a pre-install stock backup. A maintenance snapshot cannot restore stock.')
+
+
+def preview_stock_backup(directory):
+    """Check only the declared kind. Execution still verifies the entire backup."""
+    try:
+        path = Path(directory).expanduser() / 'manifest.json'
+        regular(path)
+        with path.open('rb') as source:
+            manifest = source.read(MIB + 1)
+        if len(manifest) > MIB:
+            raise ValueError
+        data = json.loads(manifest)
+        if data['kind'] not in (STOCK, SNAPSHOT):
+            raise ValueError
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
+        raise ValueError('Select a valid backup folder containing manifest.json.') from error
+    require_stock(data)
+
+
 def checked_device_backup(directory, restore_to=None):
     directory = Path(directory)
     for name in ('manifest.json', 'SHA256SUMS'):
