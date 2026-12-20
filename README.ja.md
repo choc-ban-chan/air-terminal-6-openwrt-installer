@@ -113,7 +113,7 @@
 - **バックアップから選択して復元** — 反対側の純正スロット稼働中に、同一端末バックアップから `p25`/`p26`、`p38`/`p39`、または同サイズの `p43` を選んで戻します。
 - **起動ローダーを更新** — Slot B のキットを SHA-256 照合し、レビュー済み旧版であれば同梱の Loader `1.1.2` に更新します。
 - **OpenWrt を再インストール（初期化）** — `sysupgrade.bin` を書き直して設定を初期化します（純正領域・ローダー・`p46`・起動設定は保持）。
-- **起動スロットを変更** — 次回優先スロット（`Slot A` / `Slot B`）の切替や retry 回数のリセットを行います。
+- **起動スロットを変更** — 次回の優先スロットを選び、起動成功が記録されている両スロットの試行回数をクリアします。今と同じ起動先を選んでも、試行回数をクリアできます。
 - **対応イメージを書き込む** — Slot A 復旧を確認した OpenWrt `sysupgrade.bin`、または個別の期待 SHA-256 を付けた純正領域を書き込みます。公開版では暗号署名の検証は行いません。
 - **純正ファームウェアの自動更新（FOTA）** — Slot A / B の自動更新状態を確認・ブロック・許可します。
 
@@ -227,7 +227,11 @@ python3 installer/air6-install.py device-rollback ./air6-stock-backup \
 
 ### 高度な復旧操作（CLI）
 
-CLI と Web API は同じ RAM エージェントと安全ルールを共有します。詳細は [BUILDING.md](BUILDING.md#3-device-operations--transactions) を参照してください。
+CLI と Web 画面で確認する条件は共通です。詳しくは [BUILDING.md](BUILDING.md#3-device-operations--transactions) を参照してください。
+
+実機プレビューでは書き込みを許可しません。ただし、純正の通常起動前に early shell に入るための再起動でも、起動試行回数が増えることがあります。起動先を切り替えても、次回起動までは現在のスロットで動作します。
+
+純正 A の early shell に入った状態で純正 B のカーネルだけを調べたい場合は、復元プレビューで `p38` だけを選びます。B のルートファイルシステムとローダーは書き込み対象から外れ、`p39` の純正 SquashFS 部分は照合されます。「変更なし」で確認できるのは、カーネルがバックアップと一致することまでです。書き込み可能な領域の正常性は別途確認してください。照合に失敗したら、元のバックアップとチェックサムを変更せずに差異を調べてください。
 
 - **`device-selective-restore`:** 正常で優先起動に設定された純正 early shell から `--backup DIR`、`--target`、`--recovery-slot` を指定します（A 稼働時は `slot-b` の `p39` → `p38`、B 稼働時は `slot-a` の `p26` → `p25`）。`p39` 全体の復元はローダーと設定も置き換え、`p43` はサイズ・位置が一致する場合に限ります。
 - **`device-image-write`:** `--target openwrt` では `--sysupgrade`、`--sha256`、`--plan-digest`、`--recovery-slot a` が必須です。純正ターゲットでは `--backup DIR`、`--recovery-slot`、対象ごとの `--part PART FILE SHA256` を指定します（短い Android v2 boot はゼロ埋め、rootfs は保存時の SquashFS/ext4 境界維持が必須、`p43` は選択復元専用）。暗号署名や起動可否は検証しません。
@@ -244,29 +248,36 @@ CLI と Web API は同じ RAM エージェントと安全ルールを共有し�
 
 ### Loader `1.1.0` での実機確認結果
 
-同梱の `1.1.2` は実機未確認です。以下は変更前の結果です。
+以下は旧版での結果です。同梱版の確認結果は次の節にあります。
 
 Air ターミナル 6 実機 1 台（純正 Slot B `1.01.46` / Slot A `1.01.52`、OpenWrt RC1 `8bb33fda0b`、macOS Apple Silicon ホスト）で確認：
 
 - **CLI:** 読み取り専用検査、`maintenance-snapshot` バックアップと `device-verify`、レビュー済み旧版から `1.1.0` への同梱限定 `device-loader-update`、同一版の no-op dry run、SSH での **`/proc/cmdline` `air6_loader.version=1.1.0` 表示確認**、および **物理 `LEVEL` ボタンでの failsafe 往復 1 回**（`retry 1 → 2 → 通常起動 → 0`、`CRNG 0.000000 s`、`KASLR enabled`）。
 - **Web GUI:** 起動・ループバック保護、USB-UART / LAN 検出、既存 Early Shell への自動接続と検査、導入済み端末ガード、**復旧・メンテナンス 8 操作すべてのプレビュー／検証（書込みなし）**、および GUI からの読み取り専用 `maintenance-snapshot` バックアップ 1 回。
 
-**現行候補の GUI からの全書き込み操作および純正復元（`rollback`）は、まだ実機未確認です。**
+### Loader `1.1.2` での実機確認結果
 
-### 現行候補のオフライン / ARM64 Linux VM 確認のみ
+同じ端末で、Web 画面からローダーを `1.1.0` から `1.1.2` に更新しました。再確認では更新対象がなく、Slot B から OpenWrt が起動しました。起動中に `LEVEL` ボタンを押して failsafe に入り、再起動で OpenWrt に戻ると試行回数もクリアされました（1 → 2 → 0）。
 
-- 初回導入（`device-setup`）、`device-reflash`、`device-format-data`、`device-boot-slot`、`device-fota`、`device-rollback`、`device-selective-restore`、`device-image-write`、Slot A 修復、`sync` 失敗時の拒否、未知／破損キットの拒否、`kexec_load` 時の `/chosen/bootargs` `air6_loader.version=1.1.1`、3 GiB ストリーム往復。
+RAM 起動とインストール済み環境の両方で、ウォッチドッグの更新を止めると端末が再起動し、OpenWrt に戻りました。電源停止の試験でも、観測中に勝手に再起動することはなく、電源を入れ直すと起動しました。書き込み中の電源断は試していません。
+
+純正 A・B が共に正常な端末で、CLI による起動先の切り替えと、純正 A の early shell からの復元プレビューを確認しました。対象は B のカーネル単独と、B のカーネルとルートファイルシステムの両方です。イメージは書き込んでいません。B を再び選択すると、起動情報は試験前と一致しました。B の Linux が起動する前に A を選ぶ試験には、別の UART 試験ツールを使いました。
+
+### オフラインと ARM64 Linux VM での確認
+
+- 初回導入、OpenWrt の再インストール、データ領域の初期化、FOTA 設定変更、純正復元、選択復元の書き込み、外部イメージの書き込み、A からの修復。
+- 同期失敗やローダーファイル破損時の動作、カーネルへのローダー版の引き渡し、3 GiB の転送と読み戻し。
 - macOS でのホスト単体テストおよびオフライン headless Chrome による GUI 確認。
 
-### 旧版の実機確認実績（`2.0.0` / `1.1.0` とは別）
+### 旧版での実機確認結果
 
 - **`v1.0.1` ローダー（1 台）:** インプレース更新、設定保持 `sysupgrade`、無人起動、起動未完了後の純正 Slot B 復帰と OpenWrt 再起動。
 - **旧版インストーラー:** macOS での 4 分割／3 分割導入・純正復元・各保守操作。Windows 11 でのランチャー起動、Web GUI、COM 自動検出（CP210x）、early shell 接続、直結 LAN 通信、Slot A/B 切替。
 
 ### 実機未確認
 
-- `Installer 2.0.0` における GUI での書き込み操作および純正復元（`rollback`）。
+- 起動できない B を A から修復する操作、選択復元の実書き込み、純正復元を含むローダー更新以外の GUI 書き込み。
 - Windows 11 での `2.0.0` 初回導入・純正復元のフル通し実行。
-- Loader `1.1.2` での意図的ハング時のハードウェアウォッチドッグ満了復旧、電源断復旧、failsafe の反復試験。
+- Loader `1.1.2` での実際のカーネル停止からの復旧、書き込み中の電源断からの復旧、連続した failsafe への進入。
 - Windows 10、Intel Mac、Linux 実機（手元環境なし。Linux は ARM64 VM のみ検証）。
 - 他の Air ターミナル 6 ハードウェアリビジョンや他の純正ファームウェアバージョン。

@@ -8,11 +8,10 @@ Install and maintain **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **So
 
 ## Before You Start
 
-You need:
+Check the hardware and host requirements before you connect the router.
 
 - **SoftBank Air Terminal 6** — First-time installation requires stock Slot B with Linux `5.4.x`. The installer does not reject a stock firmware release solely by its version number. Kernel modules and the hardware layout still need to match. Other releases have not been verified on hardware.
-
-Modules target Linux `5.4.238`. The release check accepts numeric 5.4 patch levels with optional local suffixes. ABI compatibility with other builds is unverified. S00 uses ordinary `insmod` without force flags.
+  The modules were built for Linux `5.4.238`. The loader uses normal kernel module checks.
 - **Computer (macOS, Windows, or Linux)** — Python 3.9+ and a web browser. Standard library only; no `pip install` or administrator/root privileges required.
 - **USB-TTL serial adapter** (e.g., CP2104) — Wired to the **bottom micro-USB port (next to the SIM slot)**. That port carries raw TTL UART (`115200 8N1`, `D-`: RX, `D+`: TX, `GND`: GND). **Never connect a standard micro-USB cable directly between this port and a PC** — doing so may damage the router or your PC.
 - **Ethernet cable** — Connected directly from your computer to **LAN1** with no other devices on the link.
@@ -116,7 +115,7 @@ Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect**
 - **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot.
 - **Update Boot Loader** — Checks the installed Slot B kit and updates a recognized earlier loader to the bundled version.
 - **Reinstall OpenWrt (Reset)** — Clean-reinstalls `sysupgrade.bin` and resets OpenWrt settings while preserving stock firmware, the loader, `p46`, and boot control.
-- **Switch Boot Slot** — Changes next preferred slot (`Slot A` / `Slot B`) or resets pending retry counts.
+- **Switch Boot Slot** — Selects the preferred slot for the next boot and clears pending retry counts for both successful slots. Selecting the current preference can also clear the counts.
 - **Write Compatible Image** — Writes a paired OpenWrt `sysupgrade.bin` (with Slot A recovery confirmed) or individual stock partitions with explicit per-file SHA-256s. Public builds do not verify cryptographic signatures.
 - **Stock Auto-Update (FOTA)** — Checks, blocks, or allows automatic stock firmware updates on Slots A & B.
 
@@ -230,7 +229,11 @@ Type `YES` to confirm writes interactively. `--plan` performs offline PC checks 
 
 ### Advanced Recovery (CLI)
 
-The CLI and Web API share the same RAM agent and policy. See [BUILDING.md](BUILDING.md#3-device-operations--transactions) for full transaction rules.
+The CLI and web installer use the same checks. See [BUILDING.md](BUILDING.md#3-device-operations--transactions) for details.
+
+The early shell runs before normal stock startup. A live preview does not authorize a write. Restarting to reach the shell can still advance the boot counter. Selecting a slot changes the next boot, so check the running slot separately.
+
+If you are already in the stock A early shell and want to check the stock B kernel, select only `p38` in the preview. This keeps the B root filesystem and loader outside the write set. The installer also checks the stock SquashFS part of `p39`. An unchanged result means the kernel matches your backup. It says nothing about the health of the writable overlay. If a check fails, keep the original backup and investigate the difference. Do not edit its checksums.
 
 - **`device-selective-restore`:** Specify `--backup DIR`, `--target`, and `--recovery-slot` from the healthy, preferred stock early shell (`a` for `slot-b` restoring `p39` then `p38`, or `b` for `slot-a` restoring `p26` then `p25`). A whole `p39` restore also replaces the loader and settings; restoring `p43` requires identical geometry.
 - **`device-image-write`:** For `--target openwrt`, pass `--sysupgrade`, `--sha256`, `--plan-digest`, and `--recovery-slot a`. For stock targets, pass `--backup DIR`, `--recovery-slot`, and one `--part PART FILE SHA256` per partition (short Android v2 boot images are zero-padded; rootfs images must retain the saved SquashFS/ext4 boundary; `p43` is restore-only). The installer never verifies cryptographic signatures or bootability.
@@ -247,29 +250,36 @@ Run `python3 installer/air6-install.py --help` for all options, including offlin
 
 ### Hardware results with Loader `1.1.0`
 
-The bundled `1.1.2` has not been tested on hardware. The following results apply to the preceding build.
+The results below cover the earlier loader. See the next section for the bundled version.
 
 Tested on one Air Terminal 6 (Stock Slot B `1.01.46` / Slot A `1.01.52`, OpenWrt RC1 `8bb33fda0b`, macOS Apple Silicon host):
 
 - **CLI:** Read-only inspection, `maintenance-snapshot` backup and `device-verify`, bundled-only `device-loader-update` from the reviewed unversioned legacy kit to `1.1.0`, same-version no-op dry run, normal return to OpenWrt with **`air6_loader.version=1.1.0` confirmed in `/proc/cmdline` via SSH**, and **one physical `LEVEL` failsafe round trip** (`retry 1 → 2 → normal boot → 0`, `CRNG 0.000000 s`, `KASLR enabled`).
 - **Web GUI:** Startup and loopback security check, USB-UART + Ethernet detection, auto-probed Early Shell connection and live inspection, installed-device guard, **preview/validation of all 8 Recovery & Maintenance actions (zero flash writes)**, and one live read-only `maintenance-snapshot` backup.
 
-**GUI full-write operations and stock restore (`rollback`) have NOT yet been verified on real hardware on this candidate.**
+### Hardware results with Loader `1.1.2`
 
-### Current candidate — verified offline / ARM64 Linux VM only
+On the same unit, the web installer updated the loader from `1.1.0` to `1.1.2`. A second inspection found no files to update. OpenWrt booted from Slot B. Pressing `LEVEL` during startup entered failsafe. A warm reboot returned to OpenWrt and cleared the retry count (1 → 2 → 0).
 
-- Full install (`device-setup`), `device-reflash`, `device-format-data`, `device-boot-slot`, `device-fota`, `device-rollback`, `device-selective-restore`, `device-image-write`, Slot A repair flows, injected `sync` failure refusal, unknown/damaged kit refusal, `air6_loader.version=1.1.1` in `/chosen/bootargs` at `kexec_load`, and 3 GiB streaming round trip.
+With watchdog updates deliberately stopped, both the RAM and installed systems restarted and returned to OpenWrt. Both also stayed off during the shutdown observation period and booted after an AC power cycle. The tests did not interrupt writes.
+
+With both stock slots intact, we used the CLI to switch slots and inspected a backup from the stock A early shell. We previewed a restore of the B kernel alone and a restore of both B partitions. No partition image was written. Selecting B again restored the original boot record. Entering A before B Linux started required a separate UART test tool.
+
+### Offline and ARM64 Linux VM coverage
+
+- Full setup, OpenWrt reinstallation, data formatting, FOTA changes, stock rollback, selective restore writes, external image writes and repair from A.
+- Simulated sync failures, damaged loader files, loader version handoff to the kernel and a 3 GiB transfer and readback.
 - Host unit tests and offline headless Chrome GUI checks on macOS.
 
-### Earlier release hardware evidence (distinct from `2.0.0` / `1.1.0`)
+### Hardware results with earlier releases
 
 - **`v1.0.1` loader (1 unit):** In-place loader update, config-preserving `sysupgrade`, unattended boot, fallback to stock Slot B after an unacknowledged boot, and return to OpenWrt.
 - **Earlier installer builds:** macOS full 4-partition/3-partition install, rollback, and maintenance flows; Windows 11 launcher, Web GUI, COM auto-detection (CP210x), early-shell connection, direct Ethernet transfer, and Slot A/B switching.
 
 ### Not yet verified on real hardware
 
-- GUI write workflows and stock restore (`rollback`) on `Installer 2.0.0`.
+- Repair of an unbootable B from A, writing a restored partition, and GUI writes other than the loader update, including stock rollback.
 - Full first-time install and stock rollback on Windows 11 (`2.0.0`).
-- Hardware watchdog *expiry* recovery during a deliberate OpenWrt hang on Loader `1.1.2`, power-loss recovery, and repeated failsafe tests.
+- Recovery from an actual kernel hang, power loss during a write and repeated failsafe entries on Loader `1.1.2`.
 - Windows 10, Intel Mac, and physical Linux hosts (unavailable for hardware testing; Linux is tested in an ARM64 VM only).
 - Other Air Terminal 6 hardware revisions or other stock firmware versions.

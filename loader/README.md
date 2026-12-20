@@ -2,7 +2,7 @@
 
 [Installer README](../README.md) · [日本語](../README.ja.md) · [FIT Reader](fit/README.md) · [Build & Installer Guide](../BUILDING.md) · [Sources & Licenses](../PROVENANCE.md)
 
-This document is the authoritative technical reference for the permanently resident Slot B boot loader (`loader/`, version in [`VERSION`](VERSION)). It follows a boot chronologically from power-on to usable OpenWrt and documents every admission check, hardware handoff boundary, failure mode, and maintenance requirement against the current loader implementation.
+The loader files stay on Slot B. During normal Slot B startup the stock kernel runs the loader, then `kexec` replaces that kernel with OpenWrt. No stock loader process keeps running in OpenWrt. This guide follows the startup sequence and explains the checks, hardware handoff and recovery options for the [bundled version](VERSION).
 
 If you are installing or using OpenWrt through the installer rather than auditing or modifying `loader/`, start with [README.md](../README.md).
 
@@ -14,7 +14,7 @@ The SoftBank Air Terminal 6 ships with a vendor-signed Little Kernel (LK) bootlo
 
 Modules target Linux `5.4.238`. The release check accepts numeric 5.4 patch levels with optional local suffixes. ABI compatibility with other builds is unverified. S00 uses ordinary `insmod` without force flags.
 
-Rather than replacing the bootloader or relying on leaked test keys, this loader uses the verified stock Slot B kernel as a small, audited launchpad. Very early during Slot B startup—before stock data, Wi-Fi, or network services run—it reads an unsigned OpenWrt FIT kernel and device tree from eMMC, prepares the board state, and hands off execution with `kexec`. That leaves the verified boot chain, bootloaders, Slot A, and calibration partitions untouched while allowing standard OpenWrt `sysupgrade` updates after installation.
+The stock Slot B kernel starts the loader before stock Wi-Fi and networking services run. The loader reads the OpenWrt kernel and device tree from the FIT on eMMC, prepares the hardware and hands control to OpenWrt with `kexec`. LK verifies the stock kernel. Its verification does not extend to the OpenWrt FIT. Standard OpenWrt `sysupgrade` replaces the OpenWrt payload while leaving the loader in Slot B.
 
 ---
 
@@ -64,9 +64,9 @@ Every step before `transfer()` is designed to be reversible: if any check fails 
 
 ## Entry Through `S00` and Boot Admission
 
-The loader enters through [`init/init.d/air6-openwrt`](init/init.d/air6-openwrt) (`START=00`, symlinked from `/etc/rc.d/S00-air6-openwrt`). Running at priority `00` places it ahead of stock data, Wi-Fi, and networking services that would otherwise claim hardware and complicate handoff.
+The stock init system starts the loader through [`init/init.d/air6-openwrt`](init/init.d/air6-openwrt) (`START=00`, symlinked from `/etc/rc.d/S00-air6-openwrt`). Running at priority `00` places it ahead of stock data, Wi-Fi, and networking services that would otherwise claim hardware and complicate handoff.
 
-The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` verify that the running environment is an unmodified stock Slot B boot:
+The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` check the stock Slot B boot environment.
 
 - Effective UID is `0`, PID 1 is `procd`, and `/proc/sys/kernel/osrelease` matches Linux `5.4.x`. The installer reports the vendor release string for diagnostics. It does not identify a compatible kernel ABI.
 - `/proc/cmdline` contains exactly one `root=/dev/mmcblk0p39`, one `bootslot=b`, and one `init=/etc/preinit`, and contains none of the bypass or override tokens (`air6_bypass=1`, `--`, `rdinit=`, `initcall_blacklist=`, or `initcall-blacklist=`).
@@ -106,19 +106,21 @@ Fallback from a broken OpenWrt boot back to stock Slot B relies on the stock A/B
 
 `air6-stock-s00` keeps `p1` open read-only and validates the first 20 bytes of BCAB twice—once during admission and again immediately before calling `transfer()`. It requires the exact signature and header bytes (`BCAB\x01\x02\x00\x00`), both slots marked successful, Slot A priority `14` with `retry = 0`, and Slot B priority `15` with **`retry` equal to `0`, `1`, or `2`**.
 
-How the counter advances depends on how the router restarts:
+The preloader prints the stored retry count **before** it applies an increment. On the reference unit, a warm restart showed `0` in that log and `1` in the sector read from LK. The next cold start kept `1`. Use the current record when deciding whether another restart is safe.
 
 - **Warm restart:** The preloader normally increments the preferred slot's `retry` byte (Slot B `retry` is at `misc` offset `2066`).
 - **Cold power-on:** `retry` may remain unchanged (for example, staying at `0`), so repeated cold power cycles do not reliably trigger fallback.
 - **Normal OpenWrt completion:** When OpenWrt finishes booting normally, `/etc/init.d/bootcount` (`START=99`) clears Slot B's `retry` counter back to `0`.
-- **Failsafe or unfinished boot:** Standard OpenWrt failsafe skips `START=99`, leaving `retry` un-cleared. If OpenWrt entered at `retry = 1`, the next warm restart pushes it to `2` (still accepted by `S00`, giving one chance to return to OpenWrt). If it still does not reach `START=99`, the next warm restart pushes `retry` to **`3`**. At `retry = 3`, `S00` declines `kexec` and allows stock Slot B to start normally, which clears the counter.
+- **Failsafe or unfinished boot:** Standard OpenWrt failsafe skips `START=99`, leaving `retry` un-cleared. If OpenWrt entered at `retry = 1`, the next warm restart pushes it to `2` (still accepted by `S00`, giving one chance to return to OpenWrt). If it still does not reach `START=99`, the next warm restart pushes `retry` to **`3`**. At `retry = 3`, `S00` skips `kexec`. Stock B clears the counter if it finishes starting up.
 - **Repeated stock Slot B failures:** The preloader checks the stored counter before incrementing it. If a boot leaves Slot B at **`retry = 4`**, the preloader can select Slot A on the next boot. A normal stock Slot A startup may then copy its firmware over Slot B. Entering the stock early shell (`init=/bin/sh`) via a warm restart can also increment `retry` without clearing it.
 
 The stock `zmtk_boot_done` script on the reference device calls `ab_image_sync "_b"` during normal A startup if `retry_b > 3` or `success_a != 1`. The call is independent of FOTA. Its exact write set is unverified. Treat the Slot B kernel and root filesystem, including the loader, as potentially replaced. For diagnosis use the stock early shell (`init=/bin/sh`), which does not run the normal init scripts.
 
 Allowing two attempts instead of one trades one stock B recovery opportunity for a warm return from failsafe. With a starting count of zero and one increment per warm boot, stock B can still finish at count 3 or 4 before the preloader checks a stored 4. This assumes the normal stock B boot path is intact.
 
-Automatic fallback is a best-effort safety mechanism, not a guarantee: a cold power cycle may not increment `retry`, an abnormal `powerup_reason` can stop handoff earlier, and `installer/boot.py` models only the BCAB bytes—not the installed loader, payload, or reset reason.
+The [installer model](../installer/boot.py) predicts the effect of a restart from the boot record. The reset reason, loader files and payload can still prevent a handoff.
+
+Changing the preferred slot and repairing a partition are separate operations. A successful restore leaves the boot record alone. When both slots are marked successful, the installer's slot selector clears both retry counts. Changing priorities alone can leave a pending A retry, which causes S00 to skip OpenWrt even when B has priority. Check the proposed changes before selecting B.
 
 ---
 
@@ -179,7 +181,8 @@ The descriptor remains open across hardware retirement and `kexec -e`. OpenWrt r
 
 **Known constraints:**
 - Once `reset_fd` attempts its control write, `air6_watchdog.ko` stays pinned and no rollback to the previous watchdog mode is attempted.
-- If the incoming OpenWrt kernel stalls before taking over `mtk-wdt`, the 31-second hardware timer is expected to reset the board, though deliberate OpenWrt hang / hardware watchdog *expiry* recovery has **not** yet been re-tested on Loader `1.1.0` (active takeover and normal operation are verified on hardware).
+- On the reference stock kernel, `hangdet` can still feed the watchdog while S00 is preparing the handoff. A stalled userspace process alone may therefore fail to trigger a reset. The stock kernel stops running at the handoff.
+- With Loader `1.1.2`, stopping watchdog updates in a running OpenWrt system caused a reset after about 31 seconds in both RAM and installed boots. A stall during the handoff itself remains untested.
 - Any unexpected watchdog mode, unverified owner, or remaining time under 5 seconds causes a fail-closed refusal before `transfer()`.
 
 ---
@@ -237,15 +240,17 @@ Because the previous loader is not retained separately, always keep a verified `
 | **Hardware Reset / Power Cycle** | Restarts the SoC through Preloader → LK. A warm reset normally increments `retry`; a cold power cycle may leave `retry` unchanged. | Does not erase OpenWrt or the loader (unless performed during a write). | Recover from a hung system or exit failsafe. |
 | **Stock Restore (`device-rollback`)** | Restores Slot B's ext4 overlay tail (`p39`), `p43`, GPT, and original FOTA flag from a verified `version: 1` `pre-install-stock` backup (preserving current NV partitions). | **Removes OpenWrt (`p44`–`p46`) and the Slot B loader**, returning the unit to stock firmware. | Permanently uninstall OpenWrt or revert to the pre-install stock state. |
 
-On Loader `1.1.0`, one physical `LEVEL` failsafe round trip was verified on hardware (`retry` `1` → `2` → normal boot → `0`, with `air6_loader.version=1.1.0`, `CRNG 0.000000 s`, and `KASLR enabled`).
+We tested a physical `LEVEL` failsafe round trip on both `1.1.0` and `1.1.2`. On each version the warm restart reached count 2 and normal startup cleared it to 0.
 
 ---
 
 ## Recovery Procedures on Failure
 
-- **OpenWrt fails to finish booting:** Let the watchdog reset or perform warm restarts until Slot B `retry` reaches `3`. `S00` then skips `kexec` and allows stock Slot B to boot normally, clearing `retry` to `0`. Do not rely on repeated cold power cycles alone to advance `retry`.
+- **OpenWrt fails to finish booting.** Check the UART log before restarting again. At `retry = 3`, S00 skips OpenWrt and allows stock B to start. Let stock startup finish so it can clear the count. If stock B also fails, stop. Further resets can lead to normal Slot A startup and [slot synchronization](#boot-counter-and-fallback). A cold power cycle may leave the count unchanged.
 - **Loader update interrupted (exit code `6`, power loss, or link drop):** Do **not** retry automatically. Keep power connected, enter the stock early shell via LK (`Ctrl+C` on `app gem_boot`, then `kcmdline append init=/bin/sh`), and inspect both `upper/usr/libexec/air6-boot` and `upper/usr/libexec/.air6-update` inside `p39`'s overlay before deciding how to recover or restore from your stock backup.
-- **Slot B fails to boot stock firmware:** Enter the stock Slot A early shell directly, avoiding normal A startup. From a healthy Slot A early shell, you can repair Slot B using `device-loader-update` / `device-reflash` (with `--recovery-backup` taken from B) or `device-selective-restore` without touching Slot A. Note that Slot A installer recovery has been verified in the ARM64 VM; hardware testing from Slot A early shell remains pending.
+- **Stock B cannot boot.** Recovery from A assumes you can reach the stock A early shell without running normal startup scripts. On an intact unit, a separate UART test tool stopped the normal boot before B Linux started. From A, we used the installer to preview a B restore and select B again. The repair writes were tested in a VM. Recovery with B already damaged remains unverified.
+
+Check the affected partition and the backup before choosing a repair. A loader update changes files on the B overlay. Reinstalling OpenWrt replaces the OpenWrt payload and clears its settings. Both operations from A require a matching `--recovery-backup` from B. They leave the stock B kernel and boot control unchanged. To check the stock B kernel alone, see [selective restore](../README.md#advanced-recovery-cli).
 
 ---
 
