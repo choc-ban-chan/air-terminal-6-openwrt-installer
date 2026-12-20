@@ -99,7 +99,10 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
     preserves = ['boot0/1', 'calibration', 'all unlisted partitions']
     if not stock_inputs(action, params):
         preserves.append('stock SquashFS')
+    if changes and (action == 'rollback' or stock_inputs(action, params)):
+        warnings.append('STOP_IF_STOCK_UPDATE_PENDING')
     if action == 'rollback':
+        preserves.append('current Slot A settings except FOTA enabled')
         warnings.append('P46_WILL_BE_ERASED_IF_PRESENT')
         erases = ['OpenWrt settings', 'p44', 'p45', 'p46 if present', 'current p43 data']
     if action in ('reflash', 'image-write') and not stock_inputs(action, params):
@@ -439,7 +442,8 @@ class Operation:
             if device.layout_kind(windows) != 'stock_43' or device.call_json(session, 'overlay-probe')['installed']:
                 raise ValueError('A stock layout without an existing loader is required')
         if action == 'rollback':
-            device.check_rollback_layout(self.saved[1], windows)
+            self.rollback = device.rollback_preflight(session, self.saved, self.work)
+            evidence.append(self.rollback[2])
         if action in ('install', 'rollback') or self.inputs:
             evidence.append(self.saved[0]['files'])
         if self.inputs:
@@ -526,7 +530,7 @@ class Operation:
         if action == 'install':
             return device.device_install(session, self)
         if action == 'rollback':
-            return device.device_rollback(session, self.backup, self.runtime, self.saved, self.work)
+            return device.device_rollback(session, self.backup, self.runtime, self.saved, self.work, self.rollback)
         if action in ('reflash', 'image-write'):
             return device.device_reflash(session, self)
         if action == 'format-data':

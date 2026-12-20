@@ -1069,6 +1069,39 @@ static void tree_digest(const char *path, const char *exclude, char digest[65])
 	hex_digest(&tree, digest);
 }
 
+/* Optional evidence for the four stock MCF volumes. Do not replay journals
+ * or require a mountable filesystem to capture a raw backup. */
+static void mcf_digest(unsigned int part, char answer[1024])
+{
+	if (part < 7 || part > 10) fail("invalid MCF partition");
+	strcpy(answer, "-");
+	uint64_t size;
+	int fd = device(part, O_RDONLY, &size);
+	unsigned char sb[1024];
+	ssize_t n = pread(fd, sb, sizeof(sb), 1024);
+	close(fd);
+	if (n != sizeof(sb) || size != 8 * CHUNK || sb[56] != 0x53 || sb[57] != 0xef ||
+	    sb[58] != 1 || sb[59] || (sb[96] & 4)) return;
+	uint32_t blocks, shift, high;
+	memcpy(&blocks, sb + 4, 4); memcpy(&shift, sb + 24, 4); memcpy(&high, sb + 0x150, 4);
+	if (shift > 6 || high || ((uint64_t)blocks << (10 + shift)) != size) return;
+
+	char path[640]; partition_path(part, path);
+	if (mount(path, view, "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_NOATIME, "noload")) return;
+	view_mounted = true;
+	struct stat st;
+	if (stat(view, &st)) fail("MCF root stat failed");
+	struct hash tree = hash_initial();
+	hash_update(&tree, &shift, sizeof(shift));
+	hash_update(&tree, sb + 92, 28); /* feature flags and filesystem UUID */
+	hash_update(&tree, &st.st_mode, sizeof(st.st_mode));
+	hash_update(&tree, &st.st_uid, sizeof(st.st_uid));
+	hash_update(&tree, &st.st_gid, sizeof(st.st_gid));
+	tree_hash(view, "", &tree, 0, "");
+	clean_view();
+	hex_digest(&tree, answer);
+}
+
 #define ACTIVE "/upper/usr/libexec/air6-boot"
 #define TEMPORARY "/upper/usr/libexec/.air6-update"
 
@@ -1348,6 +1381,8 @@ int main(int argc, char **argv)
 			close(fd);
 			current_id = NULL;
 			continue;
+		} else if (!strcmp(op, "mcf-digest") && count == 3) {
+			mcf_digest((unsigned int)number(fields[2]), answer);
 		} else if (!strcmp(op, "write-count") && count == 2) {
 			snprintf(answer, sizeof(answer), "%" PRIu64, writes("/sys/class/block/mmcblk0/stat"));
 		} else if ((!strcmp(op, "read") || !strcmp(op, "hash")) && count == 5) {

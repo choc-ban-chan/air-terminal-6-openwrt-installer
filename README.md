@@ -119,6 +119,8 @@ Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect**
 - **Write Compatible Image** — Writes a paired OpenWrt `sysupgrade.bin` (with Slot A recovery confirmed) or individual stock partitions with explicit per-file SHA-256s. Public builds do not verify cryptographic signatures.
 - **Stock Auto-Update (FOTA)** — Checks, blocks, or allows automatic stock firmware updates on Slots A & B.
 
+**Before restoring**, check that no stock update or settings restore is pending, including in the saved user data. The Installer cannot detect every pending operation. Stock rollback keeps current Slot A settings except the FOTA flag. A whole-partition restore of `p26` or `p39` replaces that slot’s settings. If MCF mount counters changed, the Installer checks saved file contents and metadata when available. Keep the original backup intact if a compatibility check fails.
+
 Formatting OpenWrt user storage (`p46`) only is available via the CLI (`device-format-data`).
 
 ---
