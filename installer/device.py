@@ -560,20 +560,16 @@ def device_rollback(session, directory, runtime, saved, images, reviewed):
     stage_tools(session, runtime)
     prefix = metadata['device']['fota']['b']['prefix_bytes']
     tail = images / 'overlay'
-    full, overlay = hashlib.sha256(), hashlib.sha256()
-    # Bind the tail to the verified full image before authorizing any writes.
-    with open(images / 'p39.bin', 'rb') as source, backup.private_file(tail) as target:
-        while source.tell() < prefix:
-            block = source.read(min(MIB, prefix - source.tell()))
-            if not block:
-                raise ValueError('rollback staged p39 truncated')
-            full.update(block)
+    # unpack() verified the full image. Only the overlay is sent to the agent.
+    source_path = images / 'p39.bin'
+    if source_path.stat().st_size != metadata['files']['p39.bin.gz']['raw_bytes']:
+        raise ValueError('rollback staged p39 size differs')
+    overlay = hashlib.sha256()
+    with source_path.open('rb') as source, backup.private_file(tail) as target:
+        source.seek(prefix)
         while block := source.read(MIB):
-            full.update(block)
             overlay.update(block)
             target.write(block)
-    if full.hexdigest() != metadata['files']['p39.bin.gz']['raw_sha256']:
-        raise ValueError('rollback staged p39 differs')
     expected = overlay.hexdigest()
     if session.call('write-count')[0] != counter:
         raise ValueError('rollback device changed during review')

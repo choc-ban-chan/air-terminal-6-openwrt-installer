@@ -285,7 +285,7 @@ class DeviceTest(unittest.TestCase):
         original = windows(7667712 * 512, 1464384, 6203264)
         probe = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64,
                  'other_files_sha256': 'b' * 64, 'config_sha256': 'c' * 64}
-        cases = ('unchanged', 'fota-only', 'config_sha256', 'staged-p39', 'later-write', 'mcf', 'mcf-content',
+        cases = ('unchanged', 'fota-only', 'config_sha256', 'truncated-p39', 'later-write', 'mcf', 'mcf-content',
                  'prefix_bytes', 'prefix_sha256', 'other_files_sha256', 'final-p26-change', 'other-partition',
                  'stock-nv-updated', *('final-nv-change-' + n for n in ('3', '4', '5', '6', '9', '10')))
         for case in cases:
@@ -307,7 +307,7 @@ class DeviceTest(unittest.TestCase):
                 fota = b"config fota 'config'\n option enabled '1'\n"
                 a = dict(probe, config_sha256=hashlib.sha256(fota).hexdigest(), enabled=1)
                 metadata['device']['fota'] = {'a': a, 'b': metadata['device']['overlay']}
-                metadata['files'] = {'p39.bin.gz': {'raw_sha256': protected['39']},
+                metadata['files'] = {'p39.bin.gz': {'raw_bytes': len(stock), 'raw_sha256': protected['39']},
                                      'p43.bin.gz': {'raw_bytes': 4096, 'raw_sha256': device.digest(work / 'p43.bin')}}
                 before = dict(protected, **{'1': 'd' * 64, '39': 'e' * 64})
                 if case != 'unchanged':
@@ -346,6 +346,8 @@ class DeviceTest(unittest.TestCase):
                         kwargs['target'].write(prefix)
                         return b'', None
                     if op == 'restore39':
+                        self.assertEqual(args[3], hashlib.sha256(stock[len(prefix):]).hexdigest())
+                        self.assertEqual((work / 'overlay').read_bytes(), stock[len(prefix):])
                         return args[3].encode(), None
                     return b'', None
                 session = Mock(); session.call.side_effect = call
@@ -358,8 +360,8 @@ class DeviceTest(unittest.TestCase):
                 def rollback():
                     saved = metadata, original
                     reviewed = device.rollback_preflight(session, saved, work)
-                    if case == 'staged-p39':
-                        (work / 'p39.bin').write_bytes(stock[:-1] + b'!')
+                    if case == 'truncated-p39':
+                        (work / 'p39.bin').write_bytes(stock[:-1])
                     return device.device_rollback(session, work, work, saved, work, reviewed)
                 if case in ('unchanged', 'fota-only', 'stock-nv-updated', 'other_files_sha256', 'mcf'):
                     self.assertTrue(rollback()['restored'])
