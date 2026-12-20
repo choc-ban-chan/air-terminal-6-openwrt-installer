@@ -261,15 +261,18 @@ def main(args):
                     assert '46' in state['inspection']['partitions']
                     assert state['inspection']['partitions']['44']['size']==65536
                     print('PASS GUI-selected 32 MiB kernel capacity reached the actual partition table',flush=True)
+                    current_a=flow.installer.digest(f'{loop}p26')
                     client.operation('rollback',dict(common,backup=str(setup_backup)),env)
-                    # A one-byte A edit also updates ext4 accounting. Compare the
-                    # immutable prefix and every byte outside the A overlay.
-                    assert flow.read_at(disk,0,5*1024*1024)==flow.read_at(setup_reference,0,5*1024*1024)
-                    assert flow.installer.digest(disk,33*1024*1024)==flow.installer.digest(setup_reference,33*1024*1024)
+                    assert flow.installer.digest(f'{loop}p26')==current_a
+                    # Only the B overlay differs from the backup outside Slot A.
+                    mib=1024*1024
+                    for offset,length in ((0,mib),(33*mib,4*mib)):
+                        assert flow.read_at(disk,offset,length)==flow.read_at(setup_reference,offset,length)
+                    assert flow.installer.digest(disk,97*mib)==flow.installer.digest(setup_reference,97*mib)
                     state=client.operation('inspect',common,env)
-                    assert state['fota']['status']=='enabled'
-                    assert all(s['enabled']==1 for s in state['fota']['slots'].values())
-                    print('PASS setup backup before FOTA, original flags restored, all bytes outside A ext4 match',flush=True)
+                    assert state['fota']['status']=='disabled'
+                    assert all(s['enabled']==0 for s in state['fota']['slots'].values())
+                    print('PASS stock rollback preserved Slot A and kept updates disabled on both slots',flush=True)
                     pc.terminate();pc.wait(timeout=15)
                     assert pc.returncode==0
                     errors.seek(0);assert client.token not in errors.read()

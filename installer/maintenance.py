@@ -139,9 +139,8 @@ def identity(session, saved, windows, running, targets):
         raise ValueError('p43 extent differs. Use stock rollback with the pre-install backup.')
     # Anchor identity to calibration and the surviving stock boot chain. Require
     # matching firmware dependencies on both sides before restoring either OS.
-    mcf = {}
     roots = (26, 39)
-    for n in (11, 12, 13, 40, 41, 42, 7, 8, 9, 10, *range(14, 40)):
+    for n in (11, 12, 13, 40, 41, 42, *range(14, 40)):
         if n in targets:
             continue
         length = windows.parts[n]['size'] * SECTOR
@@ -149,17 +148,11 @@ def identity(session, saved, windows, running, targets):
         if n in roots:
             row = data['files'][f'p{n}.bin.gz']
             length, expected = row['squashfs_prefix_bytes'], row['squashfs_prefix_sha256']
-        actual = session.call('hash', n, 0, length)[0].decode()
-        if n in device.MCF:
-            mcf[n] = actual
-            if actual != expected and device.mcf_matches(session, state, n):
-                continue
-        if actual != expected:
+        if session.call('hash', n, 0, length)[0].decode() != expected:
             raise ValueError(f'Device identity, recovery slot or firmware differs at p{n}')
     if running == 'a' and not targets:
         if not device.supported_b(state):
             raise ValueError('Need a backup from the qualified Slot B early shell')
-    return mcf
 
 
 def guard(control, recovery, targets):
@@ -177,7 +170,8 @@ def preflight(session, operation, control):
         raise ValueError('Unsupported recovery firmware')
     if info['slot'] != control['booted_slot']:
         raise ValueError('Running slot changed')
-    current = identity(session, operation.saved, windows, info['slot'], targets)
+    identity(session, operation.saved, windows, info['slot'], targets)
+    current = {}
     for n, (path, expected) in targets.items():
         length = windows.parts[n]['size'] * SECTOR
         if path.stat().st_size != length or digest(path) != expected:
@@ -191,7 +185,7 @@ def preflight(session, operation, control):
 def run(session, operation, control, reviewed):
     windows, before = preflight(session, operation, control)
     if before != reviewed:
-        raise ValueError('Recovery inputs or MCF changed after planning')
+        raise ValueError('Recovery targets changed after planning')
     if 43 in before:
         device.stage_tools(session, operation.runtime)
     result = {}
@@ -207,9 +201,6 @@ def run(session, operation, control, reviewed):
         if n == 43:
             session.call('check43')
         result[f'p{n}'] = 'restored'
-    for n in device.MCF:
-        if session.call('hash', n, 0, windows.parts[n]['size'] * SECTOR)[0].decode() != before[n]:
-            raise ValueError(f'MCF changed during recovery at p{n}')
     if windows.sectors_to(device.disk_windows(session, windows.total)):
         raise ValueError('GPT changed during recovery')
     return dict(partitions=result, gpt_unchanged=True)

@@ -342,8 +342,8 @@ function actionImpactData(id,planObj){
     const hasP46=st&&st.partitions&&!!st.partitions[46];
     return {
       change:isJa
-        ? '「'+(actState.rollbackBackup.trim()||'（未指定）')+'」から純正パーティション構成、p43、p39 オーバーレイ、導入前の FOTA 設定を復元し、OpenWrt と起動ローダーを削除します。健全な Slot A の無条件上書きは行いません。'
-        : 'Restores the stock partition table, p43, p39 overlay, and pre-install FOTA state from "'+(actState.rollbackBackup.trim()||'(not set)')+'", removing OpenWrt and the boot loader. Does not unconditionally overwrite healthy Slot A.',
+        ? '「'+(actState.rollbackBackup.trim()||'（未指定）')+'」から純正パーティション構成、p43、p39 オーバーレイを復元し、OpenWrt と起動ローダーを削除します。Slot A は変更しません。Slot B の自動更新が無効なら、復元後も無効のままです。'
+        : 'Restores the stock partition table, p43 and the p39 overlay from "'+(actState.rollbackBackup.trim()||'(not set)')+'", removing OpenWrt and the boot loader. Slot A stays unchanged. If automatic updates are off on Slot B, they stay off.',
       keep:isJa
         ? '個体固有データ、校正領域、現在の純正 NV 更新、起動制御（p1）、PC 上のバックアップ。'
         : 'Device identity, calibration, current stock NV updates, boot control (p1), and backups on your PC.',

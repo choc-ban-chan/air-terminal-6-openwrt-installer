@@ -111,7 +111,7 @@ Normal `sysupgrade` does not resize partitions, so make sure future images fit w
 Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect** flow) to access all 8 actions:
 
 - **Create Backup** — Saves a new backup (`pre-install-stock` on unmodified stock, or `maintenance-snapshot` after OpenWrt/loader install) and automatically verifies every file.
-- **Restore Stock Firmware** — Uses a `pre-install-stock` backup to remove OpenWrt (`p44`–`p46`) and the Slot B loader, restoring stock `p39` overlay, `p43`, GPT, and original FOTA flags (while keeping current NV partitions).
+- **Restore Stock Firmware** — Uses a `pre-install-stock` backup to remove OpenWrt (`p44`–`p46`) and the Slot B loader, restoring stock `p39` overlay, `p43` and GPT (while keeping current NV partitions).
 - **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot. If the healthy, running, preferred recovery slot has retry 3 and all other checks pass, the GUI includes reselection in the confirmed opposite-slot restore. Review both slots in Technical Details. This clears both retry counts in p1 without rebooting. An identical restore writes nothing. If later checks fail, p1 may already have changed. The CLI requires a separate `device-boot-slot` operation.
 - **Update Boot Loader** — Checks the installed Slot B kit and updates a recognized earlier loader to the bundled version.
 - **Reinstall OpenWrt (Reset)** — Clean-reinstalls `sysupgrade.bin` and resets OpenWrt settings while preserving stock firmware, the loader, `p46`, and boot control.
@@ -119,7 +119,7 @@ Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect**
 - **Write Compatible Image** — Writes a paired OpenWrt `sysupgrade.bin` (with Slot A recovery confirmed) or individual stock partitions with explicit per-file SHA-256s. Public builds do not verify cryptographic signatures.
 - **Stock Auto-Update (FOTA)** — Checks, blocks, or allows automatic stock firmware updates on Slots A & B.
 
-**Before restoring**, check that no stock update or settings restore is pending, including in the saved user data. The Installer cannot detect every pending operation. Stock rollback keeps current Slot A settings except the FOTA flag. A whole-partition restore of `p26` or `p39` replaces that slot’s settings. If MCF mount counters changed, the Installer checks saved file contents and metadata when available. Keep the original backup intact if a compatibility check fails.
+**Before restoring**, check that no stock update or settings restore is pending, including in the saved user data. The Installer cannot detect every pending operation. Stock rollback leaves Slot A untouched. Slot B updates stay off if disabled either now or in the backup. To allow updates again, use the FOTA control. A whole-partition restore of `p26` or `p39` replaces that slot’s settings. Keep the original backup intact if a compatibility check fails.
 
 Formatting OpenWrt user storage (`p46`) only is available via the CLI (`device-format-data`).
 
@@ -150,7 +150,7 @@ For the full chronological walkthrough, invariants, and developer precautions, s
 |---|---|---|---|
 | **OpenWrt Failsafe** | Triggered during early OpenWrt boot with the physical `LEVEL` button. Skips the writable overlay and `bootcount` (`START=99`), leaving `retry` un-cleared. | Yes | Repair broken OpenWrt network/UCI config when SSH is unavailable. |
 | **RESET / Power Cycle** | Restarts the router through Preloader → LK. A warm reset normally increments `retry`; a cold power cycle may not. | Yes (unless done during a write) | Recover from a hang or exit failsafe. |
-| **Stock Restore** | Restores `p39` overlay, `p43`, GPT, and original FOTA state from a `pre-install-stock` backup. | **No** (removes `p44`–`p46` and loader) | Uninstall OpenWrt and return to stock firmware. |
+| **Stock Restore** | Restores `p39` overlay, `p43` and GPT from a `pre-install-stock` backup. | **No** (removes `p44`–`p46` and loader) | Uninstall OpenWrt and return to stock firmware. |
 
 *(Automatic fallback is not guaranteed by cold power cycles alone. See [loader/README.md](loader/README.md#boot-counter-and-fallback) for exact `retry` rules.)*
 

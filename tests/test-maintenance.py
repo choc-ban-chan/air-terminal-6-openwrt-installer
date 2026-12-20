@@ -69,7 +69,7 @@ class Policy(unittest.TestCase):
                     operations.plan('selective-restore', params, dict(control, **bad), gui=True)
 
     def test_gui_restore_transaction(self):
-        for case in ('success', 'same', 'decline', 'changed', 'input', 'identity', 'readback', 'late', 'failed', 'mcf-late'):
+        for case in ('success', 'same', 'decline', 'changed', 'input', 'identity', 'readback', 'late', 'failed'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
                 self.restore_case(case, Path(tmp))
 
@@ -77,7 +77,7 @@ class Policy(unittest.TestCase):
         sector = bytearray(boot.boot_control(self.sector, 'a'))
         sector[13], sector[18] = 3, 1
         info = dict(slot='a', bytes=512)
-        windows = SimpleNamespace(front=b'f', back=b'b', total=512, parts={n: dict(size=1) for n in (7, 8, 9, 10, 38)},
+        windows = SimpleNamespace(front=b'f', back=b'b', total=512, parts={38: dict(size=1)},
                                   sectors_to=lambda other: [])
         path = work / 'input'
         path.write_bytes(bytes(512))
@@ -91,8 +91,6 @@ class Policy(unittest.TestCase):
             if op == 'read':
                 return bytes(sector), None
             if op == 'hash':
-                if args[0] in range(7, 11):
-                    return (b'1' if case == 'mcf-late' else b'0')*64, None
                 value = expected if case == 'same' else '1'*64 if writes and case == 'late' else '0'*64
                 return value.encode(), None
             if op == 'authorize':
@@ -116,7 +114,7 @@ class Policy(unittest.TestCase):
         with patch('device.checked_device_backup', return_value=({'files': {'p38.bin.gz': {'raw_bytes': 512}}}, None)), \
                 patch('maintenance.prepare', return_value={38: (path, expected)}), patch('backup.recheck'), \
                 patch('device.disk_windows', return_value=windows), patch('device.device_layout', return_value=(info, windows)), \
-                patch('maintenance.identity', side_effect=lambda *args: dict.fromkeys(range(7, 11), '0'*64)) as identity:
+                patch('maintenance.identity') as identity:
             op = operations.Operation('selective-restore', params, runtime, work)
             plan = op.execute(session, gui=True)['plan']
             self.assertEqual(writes, [])
@@ -137,10 +135,10 @@ class Policy(unittest.TestCase):
                 with self.assertRaises((ValueError, PermissionError)) as error:
                     op.execute(session, confirmed=case != 'decline', gui=True)
                 detail = operations.session_failure(error.exception, session)
-                self.assertEqual(detail.get('reselected'), 'a' if case in ('late', 'failed', 'mcf-late') else None)
+                self.assertEqual(detail.get('reselected'), 'a' if case in ('late', 'failed') else None)
                 if 'reselected' in detail:
-                    self.assertEqual(detail['restore_started'], case in ('failed', 'mcf-late'))
-            self.assertEqual(writes, ['boot-slot', 'restore-part'] if case in ('success', 'failed', 'mcf-late')
+                    self.assertEqual(detail['restore_started'], case == 'failed')
+            self.assertEqual(writes, ['boot-slot', 'restore-part'] if case in ('success', 'failed')
                              else ['boot-slot'] if case in ('late', 'readback') else [])
 
     def test_partial_changes_only_warn_about_affected_partitions(self):
@@ -179,23 +177,14 @@ class Policy(unittest.TestCase):
                  for n in (26, 39)}
         saved = dict(device=state, files=files), windows
         for changed in (7, 8, 9, 10, 13, 26, 38, 40):
-            for tree in (None, 'c'*64, 'b'*64):
-                def call(op, n, *args):
-                    if op == 'mcf-digest':
-                        self.assertEqual(n, changed)
-                        self.assertIn(n, range(7, 11))
-                        self.assertIsNotNone(tree)
-                        return b'b'*64, None
-                    return (b'd' if n == changed else b'a')*64, None
-                state['mcf'] = {str(changed): tree}
-                session = Mock()
-                session.call.side_effect = call
-                if 7 <= changed <= 10 and tree == 'b'*64:
-                    current = maintenance.identity(session, saved, windows, 'a', (39,))
-                    self.assertEqual(current[changed], 'd'*64)
-                else:
-                    with self.assertRaisesRegex(ValueError, f'p{changed}'):
-                        maintenance.identity(session, saved, windows, 'a', (39,))
+            session = Mock()
+            session.call.side_effect = lambda op, n, *args: ((b'd' if n == changed else b'a')*64, None)
+            if changed in range(7, 11):
+                maintenance.identity(session, saved, windows, 'a', (39,))
+                self.assertNotIn(changed, [c.args[1] for c in session.call.call_args_list])
+            else:
+                with self.assertRaisesRegex(ValueError, f'p{changed}'):
+                    maintenance.identity(session, saved, windows, 'a', (39,))
 
     def test_input_pairs_and_format(self):
         item = dict(image='synthetic', sha256='a'*64)

@@ -260,34 +260,12 @@ class DeviceTest(unittest.TestCase):
                     stream.seek(32 * 1024 * 1024 - 4097)
                     self.assertEqual(stream.read(), b'X' + b'PENDING'.ljust(4096, b'\0'))
 
-    def test_rollback_retains_live_tree_but_checks_normalized_fota(self):
-        original = b"config fota 'config'\n option enabled '1'\n"
-        current = original.replace(b"'1'", b"'0'")
-        saved = dict(enabled=1, prefix_bytes=96, prefix_sha256='a'*64,
-                     other_files_sha256='b'*64, config_sha256=hashlib.sha256(original).hexdigest())
-        probe = dict(saved, config_sha256=hashlib.sha256(current).hexdigest(), other_files_sha256='c'*64)
-        session = Mock()
-        session.call.side_effect = lambda op, *args: (current if op == 'fota-read' else b'a'*64, None)
-        with patch.object(device, 'call_json', return_value=probe):
-            with self.assertRaises(ValueError):
-                device.match_overlay(session, 'a', saved)
-            data, config, live = device.match_overlay(session, 'a', saved, keep_current=True)
-            self.assertEqual(live['other_files_sha256'], 'c'*64)
-            current += b"# unrelated change\n"
-            probe['config_sha256'] = hashlib.sha256(current).hexdigest()
-            with self.assertRaises(ValueError):
-                device.match_overlay(session, 'a', saved, keep_current=True)
-        with patch.object(device, 'call_json', return_value=saved) as edit:
-            device.edit_fota(session, 'a', data, config, 1, live)
-            self.assertEqual(edit.call_args.args[-2:], ('a'*64, 'c'*64))
-
-    def test_rollback_p26_fota_exception_and_final_verification(self):
+    def test_rollback_preserves_slot_a_and_disabled_updates(self):
         original = windows(7667712 * 512, 1464384, 6203264)
-        probe = {'prefix_bytes': 96, 'prefix_sha256': 'a' * 64,
-                 'other_files_sha256': 'b' * 64, 'config_sha256': 'c' * 64}
-        cases = ('unchanged', 'fota-only', 'config_sha256', 'truncated-p39', 'later-write', 'mcf', 'mcf-content',
-                 'prefix_bytes', 'prefix_sha256', 'other_files_sha256', 'final-p26-change', 'other-partition',
-                 'stock-nv-updated', *('final-nv-change-' + n for n in ('3', '4', '5', '6', '9', '10')))
+        runtime = tuple(map(str, range(3, 11)))
+        cases = ('unchanged', 'disabled', 'both-disabled', 'unreadable-b', 'truncated-p39', 'later-write',
+                 'prefix_sha256', 'final-p26-change', 'other-partition', 'stock-nv-updated',
+                 *('final-nv-change-' + n for n in runtime))
         for case in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
                 work = Path(tmp)
@@ -305,38 +283,36 @@ class DeviceTest(unittest.TestCase):
                             'files': {'p39.bin': {'bytes': len(stock), 'sha256': protected['39']},
                                       'p43.bin.gz': {'raw_bytes': 4096, 'raw_sha256': device.digest(work / 'p43.bin')}}}
                 fota = b"config fota 'config'\n option enabled '1'\n"
-                a = dict(probe, config_sha256=hashlib.sha256(fota).hexdigest(), enabled=1)
-                metadata['device']['fota'] = {'a': a, 'b': metadata['device']['overlay']}
+                metadata['device']['fota'] = {
+                    'a': dict(prefix_bytes=96, prefix_sha256='a'*64),
+                    'b': dict(metadata['device']['overlay'], enabled=int(case != 'both-disabled'))}
                 metadata['files'] = {'p39.bin.gz': {'raw_bytes': len(stock), 'raw_sha256': protected['39']},
                                      'p43.bin.gz': {'raw_bytes': 4096, 'raw_sha256': device.digest(work / 'p43.bin')}}
                 before = dict(protected, **{'1': 'd' * 64, '39': 'e' * 64})
                 if case != 'unchanged':
                     before['26'] = 'f' * 64
-                if case.startswith('mcf'):
-                    metadata['device']['mcf'] = {'7': '7' * 64}
-                    before['7'] = '0' * 64
                 if case == 'other-partition':
                     before['25'] = '0' * 64
                 if case == 'stock-nv-updated' or case.startswith('final-nv-change-'):
-                    for n in ('3', '4', '5', '6', '9', '10'):
+                    for n in runtime:
                         before[n] = '0' * 64
                 after = dict(before, **{'39': protected['39']})
                 if case == 'final-p26-change':
                     after['26'] = '0' * 64
                 if case.startswith('final-nv-change-'):
                     after[case.removeprefix('final-nv-change-')] = '1' * 64
-                current_probe = a.copy()
-                if case in ('prefix_bytes', 'config_sha256', 'other_files_sha256'):
-                    current_probe[case] = 97 if case == 'prefix_bytes' else '0' * 64
+                reads = iter((fota.replace(b"'1'", b"'0'") if case == 'disabled' else fota, fota))
                 counters = iter((b'1', b'2' if case == 'later-write' else b'1'))
                 def call(op, *args, **kwargs):
                     if op == 'write-count':
                         return next(counters), None
-                    if op == 'mcf-digest':
-                        self.assertEqual(args, (7,))
-                        return (b'7' if case == 'mcf' else b'8') * 64, None
                     if op == 'fota-read':
-                        return fota, None
+                        self.assertEqual(args, ('b',))
+                        if case == 'both-disabled':
+                            self.fail('The saved overlay already has updates disabled')
+                        if case == 'unreadable-b':
+                            raise ValueError('rollback cannot read B')
+                        return next(reads), None
                     if op == 'hash' and args[0] == 26:
                         return (b'0' if case == 'prefix_sha256' else b'a') * 64, None
                     if op == 'hash':
@@ -355,16 +331,19 @@ class DeviceTest(unittest.TestCase):
                                     'stage_tools': None, 'write_remote': None, 'write_json': None}.items():
                     stack.enter_context(patch.object(device, name, return_value=value))
                 stack.enter_context(patch.object(device, 'partition_hashes', side_effect=[before, after]))
-                stack.enter_context(patch.object(device, 'call_json', side_effect=lambda s, op, *a:
-                                                {'bytes': original.total} if op == 'info' else current_probe))
+                edit = stack.enter_context(patch.object(device, 'edit_fota'))
                 def rollback():
                     saved = metadata, original
                     reviewed = device.rollback_preflight(session, saved, work)
                     if case == 'truncated-p39':
                         (work / 'p39.bin').write_bytes(stock[:-1])
                     return device.device_rollback(session, work, work, saved, work, reviewed)
-                if case in ('unchanged', 'fota-only', 'stock-nv-updated', 'other_files_sha256', 'mcf'):
+                if case in ('unchanged', 'disabled', 'both-disabled', 'stock-nv-updated'):
                     self.assertTrue(rollback()['restored'])
+                    if case == 'disabled':
+                        edit.assert_called_once_with(session, 'b', fota, device.fota_config(fota), 0)
+                    else:
+                        edit.assert_not_called()
                     device.write_remote.assert_called_once_with(session, 43, 0, work / 'p43.bin', device.digest(work / 'p43.bin'))
                 else:
                     with self.assertRaisesRegex(ValueError, 'rollback'):

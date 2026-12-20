@@ -25,7 +25,7 @@ WRITES = {
     'setup': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay', 'p1 BCAB'],
     'install': ['p43', 'GPT', 'p44', 'p45', 'p39 overlay'],
     'reflash': ['p44', 'p45 and settings'],
-    'rollback': ['p26 FOTA flag if changed', 'p39 overlay', 'GPT', 'p43', 'erase p44, p45 and all files on p46 if present'],
+    'rollback': ['keep Slot B FOTA disabled if already disabled', 'p39 overlay', 'GPT', 'p43', 'erase p44, p45 and all files on p46 if present'],
     'boot-slot': ['p1 BCAB'], 'format-data': ['p46'],
     'fota': ['p26 and p39 FOTA flags'],
 }
@@ -102,7 +102,7 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
     if changes and (action == 'rollback' or stock_inputs(action, params)):
         warnings.append('STOP_IF_STOCK_UPDATE_PENDING')
     if action == 'rollback':
-        preserves.append('current Slot A settings except FOTA enabled')
+        preserves.append('Slot A')
         warnings.append('P46_WILL_BE_ERASED_IF_PRESENT')
         erases = ['OpenWrt settings', 'p44', 'p45', 'p46 if present', 'current p43 data']
     if action in ('reflash', 'image-write') and not stock_inputs(action, params):

@@ -163,19 +163,6 @@ def stock_data_checked(session, directory, size, runtime):
     return True
 
 
-MCF = range(7, 11)
-
-
-def mcf_digest(session, n):
-    value = session.call('mcf-digest', n)[0].decode('ascii')
-    return value if re.fullmatch('[0-9a-f]{64}', value) else None
-
-
-def mcf_matches(session, state, n):
-    saved = state.get('mcf', {}).get(str(n))
-    return bool(saved) and mcf_digest(session, n) == saved
-
-
 def device_backup(session, directory, runtime=None):
     directory = Path(directory)
     counter = session.call('write-count')[0]
@@ -184,7 +171,6 @@ def device_backup(session, directory, runtime=None):
     check_layout(windows)
     sizes = backup.inventory(windows.parts)
     state['partitions'] = {str(n): p for n, p in windows.parts.items()}
-    state['mcf'] = {str(n): mcf_digest(session, n) for n in MCF}
     state['fota'] = {slot: fota_snapshot(session, slot) for slot in 'ab'}
     kind = backup.SNAPSHOT if installed or state['overlay']['installed'] else backup.STOCK
     directory.mkdir(mode=0o700)
@@ -223,20 +209,19 @@ def device_backup(session, directory, runtime=None):
     return data
 
 
-def match_overlay(session, slot, saved, *, keep_current=False):
-    """Require original FOTA bytes except enabled. Only rollback retains current A settings."""
+def match_overlay(session, slot, saved):
+    """Allow only the enabled flag to differ, even after an ext4 remount."""
     part = 26 if slot == 'a' else 39
     probe = call_json(session, 'fota-probe', slot)
     data, config = read_fota(session, slot)
     at = config['offset']
     original = data[:at] + str(saved['enabled']).encode() + data[at + 1:]
-    if probe['prefix_bytes'] != saved['prefix_bytes'] or \
-            (not keep_current and probe['other_files_sha256'] != saved['other_files_sha256']) or \
+    if probe['prefix_bytes'] != saved['prefix_bytes'] or probe['other_files_sha256'] != saved['other_files_sha256'] or \
             probe['config_sha256'] != hashlib.sha256(data).hexdigest() or \
             saved['config_sha256'] != hashlib.sha256(original).hexdigest() or \
             session.call('hash', part, 0, saved['prefix_bytes'])[0].decode() != saved['prefix_sha256']:
         raise ValueError('rollback stock prefix, FOTA or unrelated files differ')
-    return data, config, dict(saved, other_files_sha256=probe['other_files_sha256'])
+    return data, config
 
 
 def check_install_source(session, state, saved):
@@ -535,28 +520,27 @@ def rollback_preflight(session, saved, images):
     hashes = partition_hashes(session, original.parts)
     # Stock startup updates these NV/configuration regions. Rollback never
     # restores them; preserve their current bytes rather than their old hashes.
-    stock_runtime = ('3', '4', '5', '6', '9', '10')
+    stock_runtime = ('3', '4', '5', '6', '7', '8', '9', '10')
     diff = [n for n, value in metadata['device']['protected'].items()
-            if n not in ('1', '26', '39') + stock_runtime and hashes[n] != value
-            and not (int(n) in MCF and mcf_matches(session, metadata['device'], int(n)))]
+            if n not in ('1', '26', '39') + stock_runtime and hashes[n] != value]
     if diff:
         raise ValueError('rollback device identity differs (p' + ',p'.join(diff) + ')')
-    restore_a = None
     if hashes['26'] != metadata['device']['protected']['26']:
-        saved_a = metadata['device']['fota']['a']
-        data, config, live = match_overlay(session, 'a', saved_a, keep_current=True)
-        if config['enabled'] != saved_a['enabled']:
-            restore_a = data, config, saved_a['enabled'], live
+        a = metadata['device']['fota']['a']
+        if session.call('hash', 26, 0, a['prefix_bytes'])[0].decode() != a['prefix_sha256']:
+            raise ValueError('rollback stock A prefix differs')
     # The immutable stock SquashFS prefix supplies identity even after a partial p39 install.
     prefix = metadata['device']['fota']['b']['prefix_bytes']
     if session.call('hash', 39, 0, prefix)[0].decode() != metadata['device']['fota']['b']['prefix_sha256']:
         raise ValueError('rollback stock prefix identity differs')
-    return counter, current, hashes, restore_a
+    # Never re-enable updates when restoring an older B overlay.
+    disable_b = metadata['device']['fota']['b']['enabled'] == 1 and read_fota(session, 'b')[1]['enabled'] == 0
+    return counter, current, hashes, disable_b
 
 
 def device_rollback(session, directory, runtime, saved, images, reviewed):
     metadata, original = saved
-    counter, current, hashes, restore_a = reviewed
+    counter, current, hashes, disable_b = reviewed
     stage_tools(session, runtime)
     prefix = metadata['device']['fota']['b']['prefix_bytes']
     tail = images / 'overlay'
@@ -574,9 +558,6 @@ def device_rollback(session, directory, runtime, saved, images, reviewed):
     if session.call('write-count')[0] != counter:
         raise ValueError('rollback device changed during review')
     session.call('authorize')
-    if restore_a:
-        edit_fota(session, 'a', *restore_a)
-        hashes['26'] = session.call('hash', 26, 0, original.parts[26]['size'] * SECTOR)[0].decode()
     result = session.call('restore39', prefix, tail.stat().st_size,
                           metadata['device']['fota']['b']['prefix_sha256'], expected,
                           session.resource(tail))[0].decode()
@@ -592,8 +573,11 @@ def device_rollback(session, directory, runtime, saved, images, reviewed):
     if any(after_hashes[n] != (value if n == '39' else hashes[n])
            for n, value in metadata['device']['protected'].items()):
         raise ValueError('rollback protected partition verification failed')
+    if disable_b:
+        edit_fota(session, 'b', *read_fota(session, 'b'), 0)
+        after_hashes['39'] = session.call('hash', 39, 0, original.parts[39]['size'] * SECTOR)[0].decode()
     receipt = {'version': 1, 'restored': True, 'partition_refresh': refresh,
-               'p39_sha256': metadata['files']['p39.bin.gz']['raw_sha256'],
+               'p39_sha256': after_hashes['39'],
                'p43_sha256': metadata['files']['p43.bin.gz']['raw_sha256']}
     # Separate name permits repeated recovery without replacing the original backup.
     write_json(Path(directory) / ('device-restored-' + os.urandom(4).hex() + '.json'), receipt)

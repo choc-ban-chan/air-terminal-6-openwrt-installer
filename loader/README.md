@@ -242,7 +242,7 @@ Because the previous loader is not retained separately, always keep a verified `
 |---|---|---|---|
 | **OpenWrt Failsafe** | Entered early during OpenWrt boot using the physical button (`LEVEL`). Mounts root without the writable overlay and skips `/etc/init.d/bootcount` (`START=99`), leaving Slot B `retry` un-cleared. | Keeps OpenWrt partitions and the Slot B loader intact. | Fix broken OpenWrt network/UCI settings or inspect `p45` when SSH is unreachable. |
 | **Hardware Reset / Power Cycle** | Restarts the SoC through Preloader → LK. A warm reset normally increments `retry`; a cold power cycle may leave `retry` unchanged. | Does not erase OpenWrt or the loader (unless performed during a write). | Recover from a hung system or exit failsafe. |
-| **Stock Restore (`device-rollback`)** | Restores Slot B's ext4 overlay tail (`p39`), `p43`, GPT, and original FOTA flag from a verified `version: 1` `pre-install-stock` backup (preserving current NV partitions). | **Removes OpenWrt (`p44`–`p46`) and the Slot B loader**, returning the unit to stock firmware. | Permanently uninstall OpenWrt or revert to the pre-install stock state. |
+| **Stock Restore (`device-rollback`)** | Restores Slot B's ext4 overlay tail (`p39`), `p43` and GPT from a verified `version: 1` `pre-install-stock` backup (preserving current NV partitions and Slot A). Disabled Slot B updates stay disabled. | **Removes OpenWrt (`p44`–`p46`) and the Slot B loader**, returning the unit to stock firmware. | Permanently uninstall OpenWrt or revert to the pre-install stock state. |
 
 We tested a physical `LEVEL` failsafe round trip on both `1.1.0` and `1.1.2`. On each version the warm restart reached count 2 and normal startup cleared it to 0.
 
