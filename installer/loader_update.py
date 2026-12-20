@@ -10,7 +10,7 @@ from images import MIB, digest, regular
 PREVIOUS = '14c8c77e2895e75631a6d79a2dcf7bf934d003f8e0c9a930089b54ed769c608a'
 
 # Accept only exact reviewed source kits, never a self-reported version alone.
-SOURCES = {PREVIOUS: None, '87fce7293d5d6c798bf590ee4060d6439d5ab7f9bfb125fef757dee33d9503c9': '1.1.0'}
+SOURCES = {'9f51e974215d959c6a5c8cdcd33313ad9ad24822c8f841ddbab3bf5098815cc5': '1.1.2', PREVIOUS: None, '87fce7293d5d6c798bf590ee4060d6439d5ab7f9bfb125fef757dee33d9503c9': '1.1.0'}
 
 
 def prepare(runtime, params, work):

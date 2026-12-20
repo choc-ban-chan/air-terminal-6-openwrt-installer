@@ -68,7 +68,7 @@ The stock init system starts the loader through [`init/init.d/air6-openwrt`](ini
 
 The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` check the running stock environment. The wizard installs only on B and preserves A for recovery.
 
-The standalone [S00 source](src/stock-slot.h) also accepts Slot A with `bootslot=a`, `root=/dev/mmcblk0p26` and `/rom` on p26 (`rootfs_a`, start `643136`, size `262144`). It rejects quoted arguments, duplicate slot arguments and mismatched roots. It applies the same BCAB checks with A and B exchanged and passes the running slot to OpenWrt. Both slots use the same named OpenWrt partitions. Slot A requires an OpenWrt bootcount script that acknowledges A. This path has only been tested with host fixtures (`python3 tests/test-loader-slot.py`). The bundled 1.1.2 binary still accepts B only.
+The standalone [S00 source](src/stock-slot.h) also accepts Slot A with `bootslot=a`, `root=/dev/mmcblk0p26` and `/rom` on p26 (`rootfs_a`, start `643136`, size `262144`). It rejects quoted arguments, duplicate slot arguments and mismatched roots. It applies the same BCAB checks with A and B exchanged and passes the running slot to OpenWrt. Both slots use the same named OpenWrt partitions. Slot A requires an OpenWrt bootcount script that acknowledges A. This path has only been tested with host fixtures (`python3 tests/test-loader-slot.py`). The bundled 1.1.3 candidate includes this change; it has not been tested on hardware.
 
 For the wizard installation:
 
@@ -157,7 +157,7 @@ After reserving those pages, `stage_kexec()` loads `kexec_mod_arm64.ko` and then
 ```text
 console=ttyS0,115200 root=PARTUUID=<uuid> rootfstype=squashfs rootwait ro
 bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3
-air6_loader.version=1.1.2
+air6_loader.version=1.1.3
 ```
 
 Immediately after confirming `/sys/kernel/kexec_loaded` is `1`, `stage_kexec()` reads the MDMA page report a second time and aborts if the live page set changed, then unloads `air6_mdma_footprint.ko`.
@@ -211,11 +211,11 @@ After staging and watchdog checks, S00 loads `air6_power_retire.ko` before remou
 
 ## Checking the Loader Version
 
-The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.2`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
+The loader version is a canonical numeric triplet (`MAJOR.MINOR.PATCH`, 1–3 ASCII digits per component, no leading zeros except `0`, terminated by one LF) in [`VERSION`](VERSION) — currently `1.1.3`. [`build.sh`](build.sh) copies it to `/usr/libexec/air6-boot/VERSION` in the Slot B overlay and compiles the same string into `air6-stock-s00` as `AIR6_LOADER_VERSION`.
 
 - **Offline on the PC:** Run `python3 installer/air6-install.py --version` or `python3 installer/air6-web-ui.py --version` to display both the installer version and bundled loader version without connecting to a device.
 - **Stored loader (from stock early shell):** During inspection, [`agent.c`](../installer-runtime/agent.c) reads up to 13 bytes from `upper/usr/libexec/air6-boot/VERSION` (requiring a regular single-link root-owned `0644` file of 6–12 bytes ending in LF) and reports `loader_version_status` as `available`, `unversioned`, `not_installed`, `invalid`, or `unreadable`. This metadata check is informational only; a matching label does not prove integrity of the kit files.
-- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.2`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Reading `air6_loader.version=1.1.2` over SSH after both a normal boot and a failsafe round trip was **verified on hardware** on one Air Terminal 6.
+- **Running loader (after OpenWrt boots):** Check `/proc/cmdline` for **`air6_loader.version=1.1.3`**. Because `air6-stock-s00` embeds the version at compile time rather than reading `VERSION` from disk, `/proc/cmdline` always identifies the exact loader that executed the current boot—even after replacing files in `p39`. The dotted parameter follows Linux module-parameter syntax: Linux preserves it in `/proc/cmdline` and ignores it when constructing `init` arguments. Version 1.1.3 has not been tested on hardware.
 
 If the stored version in Slot B and the running version in `/proc/cmdline` differ, the files in `p39` were replaced after the current boot started; the new loader will not execute until the next reboot. Older unversioned kits lack `VERSION` and do not emit `air6_loader.version=`, so absence of the parameter does not identify which earlier version ran.
 
@@ -278,7 +278,7 @@ Because the loader runs as root on every boot inside Slot B, treat changes to `l
 | `/etc/init.d/air6-openwrt` | `START=00` init hook script |
 | `/etc/rc.d/S00-air6-openwrt` | Symlink to `../init.d/air6-openwrt` |
 | `/usr/libexec/air6-autoboot` | Launcher wrapper enforcing the exit `0`/`1`/`126`/`127` vs. forced-reboot boundary |
-| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.2\n`), read-only metadata for inspection |
+| `/usr/libexec/air6-boot/VERSION` | Canonical loader version triplet (`1.1.3\n`), read-only metadata for inspection |
 | `/usr/libexec/air6-boot/air6-stock-s00` | Main boot loader (links shared FIT reader, storage, reserve, and Wi-Fi reset code) |
 | `/usr/libexec/air6-boot/prepare-air6-board` | Runtime DTB patcher (fixed memory map + `kaslr-seed` + `rng-seed`) |
 | `/usr/libexec/air6-boot/kexec` | Patched `kexec-tools` binary (built without zlib) |
