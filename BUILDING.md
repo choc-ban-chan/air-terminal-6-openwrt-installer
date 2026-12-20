@@ -70,6 +70,8 @@ The GUI uses the bundled `installer-runtime/bin/kit.tar` directly; an explicit C
 
 Stock firmware may update modem configuration (`p7`–`p10`). These partitions are backed up but do not identify the device and are never written during stock rollback.
 
+Selective restore checks the replacement against the saved digest before disabling FOTA on that root. It never parses settings on a damaged target. If the saved flag was enabled, the final root differs from the archive and a later comparison can offer to restore it again. A failed edit stops the operation before the companion boot image. External image writes remain byte-for-byte.
+
 The rollback plan binds current protected hashes. The agent's disk write counter must stay unchanged through confirmation. The Installer verifies the full `p39` image during decompression. It then checks the staged size and hashes only the overlay for transfer. Same-size changes after decompression may only be detected by the final full readback. The agent checks the prefix and reads back the tail before GPT or `p43` writes. Final verification includes the entire restored `p39` and all current protected regions. If the backup would re-enable updates on B, the Installer reads the current B flag before writing and disables updates after verifying the restored image. The receipt records the final B digest. If the live flag is required but unreadable, the operation stops before writing.
 
 ### Exit codes and interrupted writes

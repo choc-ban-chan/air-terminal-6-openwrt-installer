@@ -149,6 +149,41 @@ class Policy(unittest.TestCase):
             self.assertEqual(plan['erases'], [changed])
             self.assertNotIn(absent, plan['warnings'])
 
+    def test_restore_update_policy(self):
+        for slot, root, boot_part in [('a', 26, 25), ('b', 39, 38)]:
+            for action, same in [('selective-restore', False), ('selective-restore', True), ('image-write', False)]:
+                with self.subTest(slot=slot, action=action, same=same):
+                    params = dict(target='slot-' + slot, recovery_slot='b' if slot == 'a' else 'a')
+                    inputs = {root: (Mock(), 'root'), boot_part: (Mock(), 'boot')}
+                    before = {root: 'root' if same else 'broken', boot_part: 'broken'}
+                    statuses = {f'p{n}': 'unchanged' if before[n] == h else 'replace'
+                                for n, (_, h) in inputs.items()}
+                    plan = operations.plan(action, params, statuses=statuses)
+                    disable = action == 'selective-restore' and not same
+                    self.assertEqual('RESTORED_SLOT_FOTA_OFF' in plan['warnings'], disable)
+                    operation = SimpleNamespace(action=action, inputs=inputs)
+                    session = Mock()
+                    order = []
+                    def call(op, *args):
+                        if op == 'restore-part':
+                            order.append(args[0])
+                            return args[3].encode(), None
+                    session.call.side_effect = call
+                    windows = Mock()
+                    windows.sectors_to.return_value = []
+                    with patch('maintenance.preflight', return_value=(windows, before)), \
+                            patch('device.disk_windows'), patch('device.read_fota', return_value=(b'data', {})) as read, \
+                            patch('device.edit_fota', side_effect=lambda *args: order.append('disable')) as edit:
+                        maintenance.run(session, operation, None, before)
+                    if disable:
+                        read.assert_called_once_with(session, slot)
+                        edit.assert_called_once_with(session, slot, b'data', {}, 0)
+                        self.assertEqual(order, [root, 'disable', boot_part])
+                    else:
+                        read.assert_not_called()
+                        edit.assert_not_called()
+                        self.assertEqual(order, [boot_part] if same else [root, boot_part])
+
     def test_active_recovery(self):
         for slot in 'ab':
             state = boot.describe(boot.boot_control(self.sector, slot), slot)

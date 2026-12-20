@@ -122,8 +122,6 @@ def prepare(operation, resolve):
             expected = row['raw_sha256']
             with backup.private_file(path) as out:
                 backup.unpack(operation.backup / name, row, row['raw_bytes'], out)
-            if digest(path) != expected:
-                raise ValueError('Recovery input digest differs')
             check_format(n, path, row)
         inputs[n] = path, expected
     return inputs
@@ -198,6 +196,11 @@ def run(session, operation, control, reviewed):
                               session.resource(path))[0].decode()
         if actual != expected:
             raise ValueError('Partition readback differs. Keep the recovery slot active.')
+        if operation.action == 'selective-restore' and n in (26, 39):
+            # The damaged root may have had no readable settings. Use the
+            # verified replacement, before writing its companion boot image.
+            slot = 'a' if n == 26 else 'b'
+            device.edit_fota(session, slot, *device.read_fota(session, slot), 0)
         if n == 43:
             session.call('check43')
         result[f'p{n}'] = 'restored'

@@ -101,6 +101,8 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
         preserves.append('stock SquashFS')
     if changes and (action == 'rollback' or stock_inputs(action, params)):
         warnings.append('STOP_IF_STOCK_UPDATE_PENDING')
+    if action == 'selective-restore' and ('p26' in changes or 'p39' in changes):
+        warnings.append('RESTORED_SLOT_FOTA_OFF')
     if action == 'rollback':
         preserves.append('Slot A')
         warnings.append('P46_WILL_BE_ERASED_IF_PRESENT')
