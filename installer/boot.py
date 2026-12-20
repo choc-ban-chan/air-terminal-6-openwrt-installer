@@ -28,7 +28,7 @@ def describe(sector, running):
              sector[15:17] == bytes(2) and sector[14] == sector[19] == 1)
 
     def predict(warm):
-        # The first 20 bytes must match loader/src/stock-s00.c exactly except retry B.
+        # Model stock_control() in loader/src/stock-slot.h for the B-only wizard.
         retry = sector[13 if preferred == 'a' else 18] + int(warm)
         accepts = valid and preferred == 'b' and sector[13] == 0 and retry <= 2
         if not valid:

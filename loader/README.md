@@ -66,7 +66,11 @@ Every step before `transfer()` is designed to be reversible: if any check fails 
 
 The stock init system starts the loader through [`init/init.d/air6-openwrt`](init/init.d/air6-openwrt) (`START=00`, symlinked from `/etc/rc.d/S00-air6-openwrt`). Running at priority `00` places it ahead of stock data, Wi-Fi, and networking services that would otherwise claim hardware and complicate handoff.
 
-The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` check the stock Slot B boot environment.
+The init script verifies that `/proc/1/comm` is `procd` and invokes the launcher wrapper [`init/air6-autoboot`](init/air6-autoboot), which runs [`air6-stock-s00`](src/stock-s00.c) with no arguments and a restricted `PATH`. Before mounting a workspace, reading `p44`, or loading any kernel module, `boot_context()` and `storage()` check the running stock environment. The wizard installs only on B and preserves A for recovery.
+
+The standalone [S00 source](src/stock-slot.h) also accepts Slot A with `bootslot=a`, `root=/dev/mmcblk0p26` and `/rom` on p26 (`rootfs_a`, start `643136`, size `262144`). It rejects quoted arguments, duplicate slot arguments and mismatched roots. It applies the same BCAB checks with A and B exchanged and passes the running slot to OpenWrt. Both slots use the same named OpenWrt partitions. Slot A requires an OpenWrt bootcount script that acknowledges A. This path has only been tested with host fixtures (`python3 tests/test-loader-slot.py`). The bundled 1.1.2 binary still accepts B only.
+
+For the wizard installation:
 
 - Effective UID is `0`, PID 1 is `procd`, and `/proc/sys/kernel/osrelease` matches Linux `5.4.x`. The installer reports the vendor release string for diagnostics. It does not identify a compatible kernel ABI.
 - `/proc/cmdline` contains exactly one `root=/dev/mmcblk0p39`, one `bootslot=b`, and one `init=/etc/preinit`, and contains none of the bypass or override tokens (`air6_bypass=1`, `--`, `rdinit=`, `initcall_blacklist=`, or `initcall-blacklist=`).

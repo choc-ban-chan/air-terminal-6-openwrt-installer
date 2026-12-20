@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "air6.h"
+#include "stock-slot.h"
 #include <dirent.h>
 #include <endian.h>
 #include <errno.h>
@@ -88,7 +89,7 @@ static int overlaps(const struct air6_partition *a, const struct air6_partition 
 	return a->start < b->start + b->sectors && b->start < a->start + a->sectors;
 }
 
-int air6_layout(struct air6_storage *s)
+int air6_layout(struct air6_storage *s, const struct stock_slot *slot)
 {
 	uint64_t n;
 	if (number("/sys/class/block/mmcblk0/size", &n) || n != DISK_SECTORS ||
@@ -97,28 +98,28 @@ int air6_layout(struct air6_storage *s)
 	DIR *dir = opendir("/sys/class/block");
 	if (!dir) return -1;
 	struct dirent *d;
-	int kernels = 0, roots = 0, misc = 0, stock_b = 0, result = -1;
+	int kernels = 0, roots = 0, misc = 0, stock = 0, result = -1;
 	memset(s, 0, sizeof(*s));
 	while ((d = readdir(dir))) {
 		if (!child(d->d_name)) continue;
 		struct air6_partition p;
 		if (part(d->d_name, &p)) { fail("invalid eMMC partition extent or identity"); goto done; }
-		if (!strcmp(p.name, "mmcblk0p39")) {
-			stock_b++;
-			if (strcmp(p.label, "rootfs_b") || p.start != 1187904 || p.sectors != 262144) {
-				fail("Stock B root must retain its stock identity and extent"); goto done;
+		if (!strcmp(p.name, slot->name)) {
+			s->stock = p; stock++;
+			if (!stock_extent(slot, p.label, p.start, p.sectors)) {
+				fail("Stock root must retain its stock identity and extent"); goto done;
 			}
 		}
 		if (!strcmp(p.label, "openwrt_kernel")) { s->kernel = p; kernels++; }
 		if (!strcmp(p.label, "openwrt_rootfs")) { s->root = p; roots++; }
 		if (!strcmp(p.label, "misc")) {
-			misc++;
+			s->misc = p; misc++;
 			if (strcmp(p.name, "mmcblk0p1") || p.start != 64 || p.sectors != 1024) {
 				fail("misc must retain its stock identity and extent"); goto done;
 			}
 		}
 	}
-	if (kernels != 1 || roots != 1 || misc != 1 || stock_b != 1) { fail("required boot partitions must each occur exactly once"); goto done; }
+	if (kernels != 1 || roots != 1 || misc != 1 || stock != 1) { fail("required boot partitions must each occur exactly once"); goto done; }
 	const struct air6_partition *targets[] = {&s->kernel, &s->root};
 	for (size_t i = 0; i < 2; i++) {
 		const struct air6_partition *p = targets[i];

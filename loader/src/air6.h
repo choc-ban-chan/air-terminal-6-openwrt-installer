@@ -15,8 +15,9 @@ struct air6_partition {
 	uint64_t start, sectors;
 	dev_t dev;
 };
-struct air6_storage { struct air6_partition kernel, root; };
-int air6_layout(struct air6_storage *storage);
+struct air6_storage { struct air6_partition kernel, root, stock, misc; };
+struct stock_slot;
+int air6_layout(struct air6_storage *storage, const struct stock_slot *slot);
 int air6_identity(int fd, const struct air6_partition *partition);
 int air6_open(const struct air6_partition *partition);
 int air6_root_valid(int fd, uint64_t sectors);

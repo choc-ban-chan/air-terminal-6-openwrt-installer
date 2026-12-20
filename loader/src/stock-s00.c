@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "air6.h"
 #include "stock-release.h"
+#include "stock-slot.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -22,13 +23,14 @@
 #include <unistd.h>
 
 enum { CONTINUE_STOCK = 1, RESET_REQUIRED = 2 };
-enum { BCAB_OFFSET = 2048, B_RETRY = 18, MAX_RETRY = 2 };
+enum { BCAB_OFFSET = 2048 };
 enum { CARRIER_WAIT_SECONDS = 3, WATCHDOG_SECONDS = 31 };
 #define MDMA_PHYSICAL "/sys/module/air6_mdma_footprint/parameters/physical"
 #define WDP "/sys/module/air6_watchdog/parameters/"
 #define RETIRE "/sys/module/air6_power_retire/parameters/"
 #define RUN(...) command((const char *const[]){__VA_ARGS__, NULL})
 
+static const struct stock_slot *slot;
 static struct air6_storage disks;
 static char root_uuid[37];
 static char ram[] = "/tmp/air6-boot.XXXXXX";
@@ -70,34 +72,13 @@ static const char *path(const char *name)
 
 static int boot_context(void)
 {
-	char value[8192], *save, *token;
-	int roots = 0, slots = 0, inits = 0;
+	char value[8192];
 	if (geteuid() || equals("/proc/1/comm", "procd") ||
 	    text("/proc/sys/kernel/osrelease", value, sizeof(value)) || !stock_release(value) ||
 	    text("/proc/cmdline", value, sizeof(value)))
 		return -1;
-	for (token = strtok_r(value, " \t\n", &save); token; token = strtok_r(NULL, " \t\n", &save)) {
-		if (!strncmp(token, "root=", 5)) {
-			if (strcmp(token, "root=/dev/mmcblk0p39"))
-				return -1;
-			roots++;
-		}
-		if (!strncmp(token, "bootslot=", 9)) {
-			if (strcmp(token, "bootslot=b"))
-				return -1;
-			slots++;
-		}
-		if (!strncmp(token, "init=", 5)) {
-			if (strcmp(token, "init=/etc/preinit"))
-				return -1;
-			inits++;
-		}
-		if (!strcmp(token, "--") || !strcmp(token, "air6_bypass=1") ||
-		    !strncmp(token, "rdinit=", 7) || !strncmp(token, "initcall_blacklist=", 19) ||
-		    !strncmp(token, "initcall-blacklist=", 19))
-			return -1;
-	}
-	if (roots != 1 || slots != 1 || inits != 1)
+	slot = stock_context(value);
+	if (!slot)
 		return -1;
 	if (!text("/sys/bootinfo/powerup_reason", value, sizeof(value)) &&
 	    (!strcmp(value, "kpanic") || !strcmp(value, "2sec_reboot_abnormal")))
@@ -105,39 +86,9 @@ static int boot_context(void)
 	return 0;
 }
 
-static int partition(unsigned int number, const char *label, const char *start, const char *size)
-{
-	char name[160], value[4096], expected[96];
-	struct stat s;
-	snprintf(name, sizeof(name), "/dev/mmcblk0p%u", number);
-	if (stat(name, &s) || !S_ISBLK(s.st_mode))
-		return -1;
-	snprintf(name, sizeof(name), "/sys/class/block/mmcblk0p%u/dev", number);
-	snprintf(expected, sizeof(expected), "%u:%u", major(s.st_rdev), minor(s.st_rdev));
-	if (equals(name, expected))
-		return -1;
-	snprintf(name, sizeof(name), "/sys/class/block/mmcblk0p%u/start", number);
-	if (equals(name, start))
-		return -1;
-	snprintf(name, sizeof(name), "/sys/class/block/mmcblk0p%u/size", number);
-	if (equals(name, size))
-		return -1;
-	snprintf(name, sizeof(name), "/sys/class/block/mmcblk0p%u/uevent", number);
-	if (text(name, value + 1, sizeof(value) - 2))
-		return -1;
-	value[0] = '\n'; strcat(value, "\n");
-	snprintf(expected, sizeof(expected), "\nPARTNAME=%s\n", label);
-	return strstr(value, expected) ? 0 : -1;
-}
-
 static int boot_control(void)
 {
-	/* Match all bytes through B success except the bounded B retry byte. */
-	unsigned char expected[] = {
-		0, 0, 0, 0, 'B', 'C', 'A', 'B', 1, 2, 0, 0,
-		14, 0, 1, 0, 0, 15, 0, 1
-	};
-	unsigned char control[sizeof(expected)];
+	unsigned char control[BCAB_SIZE];
 	struct stat st;
 	char dev[64], actual[64];
 	if (misc_fd < 0 || fstat(misc_fd, &st) || !S_ISBLK(st.st_mode) ||
@@ -146,11 +97,8 @@ static int boot_control(void)
 	snprintf(actual, sizeof(actual), "%u:%u", major(st.st_rdev), minor(st.st_rdev));
 	if (strcmp(dev, actual) || pread(misc_fd, control, sizeof(control), BCAB_OFFSET) != sizeof(control))
 		return -1;
-	expected[B_RETRY] = control[B_RETRY];
-	if (memcmp(control, expected, sizeof(control)))
-		return fail("unsupported Stock B boot control");
-	if (control[B_RETRY] > MAX_RETRY)
-		return fail("Stock B retry count indicates an unfinished boot; continuing stock startup");
+	if (!stock_control(slot, control))
+		return fail("unsupported stock boot control or unfinished boot; continuing stock startup");
 	return 0;
 }
 
@@ -158,15 +106,17 @@ static int storage(void)
 {
 	char mounts[32768], root[64], occupied[2][64], *save, *line;
 	int rom = 0, overlay = 0;
-	if (partition(1, "misc", "64", "1024") ||
-	    partition(39, "rootfs_b", "1187904", "262144") ||
-	    air6_layout(&disks) || air6_root_uuid(&disks.root, root_uuid) ||
+	if (air6_layout(&disks, slot) || air6_root_uuid(&disks.root, root_uuid) ||
 	    air6_unused(&disks.kernel) || air6_unused(&disks.root) ||
 	    equals("/sys/class/block/mmcblk0/size", "7667712") ||
 	    equals("/sys/class/block/mmcblk0/queue/logical_block_size", "512") ||
-	    text("/sys/class/block/mmcblk0p39/dev", root, sizeof(root)) ||
 	    text("/proc/self/mountinfo", mounts, sizeof(mounts)))
 		return -1;
+	int stockfd = air6_open(&disks.stock);
+	if (stockfd < 0)
+		return -1;
+	close(stockfd);
+	snprintf(root, sizeof(root), "%u:%u", major(disks.stock.dev), minor(disks.stock.dev));
 	snprintf(occupied[0], sizeof(occupied[0]), "%u:%u", major(disks.kernel.dev), minor(disks.kernel.dev));
 	snprintf(occupied[1], sizeof(occupied[1]), "%u:%u", major(disks.root.dev), minor(disks.root.dev));
 	int rootfd = air6_open(&disks.root);
@@ -191,7 +141,7 @@ static int storage(void)
 		if (!strcmp(dev, occupied[0]) || !strcmp(dev, occupied[1]))
 			return -1;
 	}
-	misc_fd = open("/dev/mmcblk0p1", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+	misc_fd = air6_open(&disks.misc);
 	return rom == 1 && overlay == 1 && !boot_control() ? 0 : -1;
 }
 
@@ -277,10 +227,7 @@ static int kexec(const char *operation)
 	if (!child) {
 		if (setenv("LD_PRELOAD", preload, 1)) _exit(127);
 		if (!strcmp(operation, "-l")) {
-			int n = snprintf(append, sizeof(append),
-				"--append=console=ttyS0,115200 root=PARTUUID=%s rootfstype=squashfs rootwait ro "
-				"bootslot=b watchdog.open_timeout=90 watchdog.stop_on_reboot=0 earlycon panic=3 "
-				"air6_loader.version=" AIR6_LOADER_VERSION, root_uuid);
+			int n = stock_append(append, sizeof(append), root_uuid, slot, AIR6_LOADER_VERSION);
 			if (n < 0 || (size_t)n >= sizeof(append)) _exit(127);
 			snprintf(dtb, sizeof(dtb), "--dtb=%s/handoff.dtb", ram);
 			snprintf(kernel, sizeof(kernel), "%s/Image", ram);
@@ -359,7 +306,7 @@ static int stage_kexec(bool *load_attempted)
 	struct air6_storage current;
 	char uuid[37], first[8192], second[8192];
 
-	if (air6_layout(&current) || memcmp(&current, &disks, sizeof(disks)) ||
+	if (air6_layout(&current, slot) || memcmp(&current, &disks, sizeof(disks)) ||
 	    air6_root_uuid(&current.root, uuid) || strcmp(uuid, root_uuid) ||
 	    air6_unused(&current.kernel) || air6_unused(&current.root))
 		return fail("storage changed while preparing handoff");
@@ -705,11 +652,11 @@ int main(int argc, char **argv)
 	(void)argv;
 	setenv("PATH", "/usr/sbin:/usr/bin:/sbin:/bin", 1);
 	if (argc != 1 || boot_context()) {
-		error("Stock B admission refused");
+		error("stock admission refused");
 		return CONTINUE_STOCK;
 	}
 	if (storage()) {
-		error("Stock B storage or boot control refused");
+		error("stock storage or boot control refused");
 		return CONTINUE_STOCK;
 	}
 	if (mount_workspace())
@@ -738,7 +685,7 @@ int main(int argc, char **argv)
 	/* Init only maps registers. Keep the retire write after Wi-Fi reset. */
 	if (load_module("air6_power_retire"))
 		goto refuse;
-	if (air6_layout(&current) || memcmp(&current, &disks, sizeof(disks))) {
+	if (air6_layout(&current, slot) || memcmp(&current, &disks, sizeof(disks))) {
 		error("storage changed before handoff");
 		goto refuse;
 	}
@@ -755,6 +702,6 @@ refuse:
 		error("cleanup incomplete, recovery required");
 		return RESET_REQUIRED;
 	}
-	error("handoff refused; continuing Stock B");
+	error("handoff refused; continuing stock");
 	return CONTINUE_STOCK;
 }

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* VM-only entry point into the production storage functions. */
 #include "air6.h"
+#include "stock-slot.h"
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -10,7 +11,7 @@ int main(void)
 	struct air6_storage s;
 	struct air6_fit fit;
 	char uuid[37];
-	if (air6_layout(&s)) return 1;
+	if (air6_layout(&s, &slot_b)) return 1;
 	int kernel = air6_open(&s.kernel), root = air6_open(&s.root);
 	if (kernel < 0 || root < 0 || air6_identity(kernel, &s.kernel) ||
 	    air6_unused(&s.kernel) || air6_unused(&s.root) ||
