@@ -634,10 +634,19 @@ def device_reflash(session, operation):
             'cleared_offset': offset, 'cleared_bytes': count, 'gpt_unchanged': True}
 
 
-def device_boot_slot(session, slot, planned=None):
+def check_restore_state(info, windows, actual, expected):
+    saved, layout, sector = expected
+    if (info != saved or windows.front != layout.front or windows.back != layout.back
+            or actual != sector):
+        raise ValueError('Device, GPT or boot control changed during recovery')
+
+
+def device_boot_slot(session, slot, planned=None, *, restore_state=None):
     info, windows = device_layout(session)
     before = session.call('read', 1, 2048, 512)[0]
     impact = boot.impact(boot.describe(before, info['slot']), slot)
+    if restore_state:
+        check_restore_state(info, windows, before, restore_state)
     if planned is not None and planned != impact['boot_before']:
         raise ValueError('BCAB changed since confirmation')
     after = boot_control(before, slot)
@@ -647,6 +656,8 @@ def device_boot_slot(session, slot, planned=None):
     if actual != after or result != {'changed': before != after, 'slot': slot,
                                      'sector_sha256': hashlib.sha256(after).hexdigest()}:
         raise ValueError('boot slot readback differs')
+    if restore_state:
+        session.reselected = slot
     current = disk_windows(session, info['bytes'])
     if current.front != windows.front or current.back != windows.back:
         raise ValueError('boot slot change modified GPT')

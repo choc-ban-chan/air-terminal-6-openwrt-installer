@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Policy checks with synthetic sectors, files and HTTP-free session stubs."""
+import hashlib
 import io
 import json
 import signal
@@ -49,6 +50,96 @@ class Policy(unittest.TestCase):
                 operations.plan(action, params, dict(state, preferred_slot=target[-1]))
             with self.assertRaises(ValueError):
                 operations.plan('reflash', {} if running == 'a' else dict(recovery_backup='saved'), state)
+
+    def test_gui_restore_scope(self):
+        for slot, target, offset in [('a', 'slot-b', 13), ('b', 'slot-a', 18)]:
+            sector = bytearray(boot.boot_control(self.sector, slot))
+            sector[offset] = 3
+            control = boot.describe(sector, slot)
+            params = dict(recovery_slot=slot, target=target)
+            plan = operations.plan('selective-restore', params, control, gui=True)
+            self.assertEqual(plan['retry_reset'], [slot])
+            self.assertFalse(plan['changes_boot_slot'])
+            for action, key, gui in [('selective-restore', target, False), ('image-write', target, True),
+                                     ('selective-restore', 'p43', True), ('selective-restore', 'slot-'+slot, True)]:
+                with self.assertRaises(ValueError):
+                    operations.plan(action, dict(params, target=key), control, gui=gui)
+            for bad in (dict(supported=False), dict(booted_slot='?'), dict(preferred_slot='?')):
+                with self.assertRaises(ValueError):
+                    operations.plan('selective-restore', params, dict(control, **bad), gui=True)
+
+    def test_gui_restore_transaction(self):
+        for case in ('success', 'same', 'decline', 'changed', 'input', 'identity', 'readback', 'late', 'failed'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                self.restore_case(case, Path(tmp))
+
+    def restore_case(self, case, work):
+        sector = bytearray(boot.boot_control(self.sector, 'a'))
+        sector[13], sector[18] = 3, 1
+        info = dict(slot='a', bytes=512)
+        windows = SimpleNamespace(front=b'f', back=b'b', total=512, parts={38: dict(size=1)},
+                                  sectors_to=lambda other: [])
+        path = work / 'input'
+        path.write_bytes(bytes(512))
+        expected = operations.digest(path)
+        writes = []
+        session = Mock(write_started=False, reselected=None, last_write=None, readbacks=[])
+
+        def call(op, *args):
+            if op == 'info':
+                return json.dumps(info).encode(), None
+            if op == 'read':
+                return bytes(sector), None
+            if op == 'hash':
+                value = expected if case == 'same' else '1'*64 if writes and case == 'late' else '0'*64
+                return value.encode(), None
+            if op == 'authorize':
+                return
+            session.write_started = True
+            session.last_write = dict(operation=op)
+            writes.append(op)
+            if op == 'boot-slot':
+                self.assertEqual(args, ('a', hashlib.sha256(sector).hexdigest()))
+                after = boot.boot_control(sector, 'a')
+                if case != 'readback':
+                    sector[:] = after
+                return json.dumps(dict(slot='a', changed=True, sector_sha256=hashlib.sha256(after).hexdigest())), None
+            self.assertEqual(op, 'restore-part')
+            self.assertEqual(args[0], 38)
+            return (b'bad' if case == 'failed' else expected.encode()), None
+
+        session.call.side_effect = call
+        params = dict(target='p38', recovery_slot='a', backup='saved', listen='127.0.0.1', preview=True)
+        runtime = Path(__file__).resolve().parents[1]/'installer-runtime/bin'
+        with patch('device.checked_device_backup', return_value=({'files': {'p38.bin.gz': {'raw_bytes': 512}}}, None)), \
+                patch('maintenance.prepare', return_value={38: (path, expected)}), patch('backup.recheck'), \
+                patch('device.disk_windows', return_value=windows), patch('device.device_layout', return_value=(info, windows)), \
+                patch('maintenance.identity') as identity:
+            op = operations.Operation('selective-restore', params, runtime, work)
+            plan = op.execute(session, gui=True)['plan']
+            self.assertEqual(writes, [])
+            self.assertEqual(plan['changes'], [] if case == 'same' else ['p1 BCAB', 'p38'])
+            self.assertEqual(plan['retry_reset'], [] if case == 'same' else ['a', 'b'])
+            op.params.pop('preview')
+            op.params['plan_digest'] = plan['plan_digest']
+            if case == 'changed':
+                sector[18] = 2
+            if case == 'input':
+                path.write_bytes(b'x'*512)
+            if case == 'identity':
+                identity.side_effect = ValueError('Wrong device')
+            if case in ('success', 'same'):
+                result = op.execute(session, confirmed=True, gui=True)
+                self.assertEqual(result['partitions']['p38'], 'unchanged' if case == 'same' else 'restored')
+            else:
+                with self.assertRaises((ValueError, PermissionError)) as error:
+                    op.execute(session, confirmed=case != 'decline', gui=True)
+                detail = operations.session_failure(error.exception, session)
+                self.assertEqual(detail.get('reselected'), 'a' if case in ('late', 'failed') else None)
+                if 'reselected' in detail:
+                    self.assertEqual(detail['restore_started'], case == 'failed')
+            self.assertEqual(writes, ['boot-slot', 'restore-part'] if case in ('success', 'failed')
+                             else ['boot-slot'] if case in ('late', 'readback') else [])
 
     def test_partial_changes_only_warn_about_affected_partitions(self):
         params = dict(target='slot-b', recovery_slot='a')

@@ -199,7 +199,7 @@ class App:
             before = None
             if edits_fota(action, params) and self.snapshot and self.snapshot.get('fota'):
                 before = {k: self.snapshot['fota']['slots'][k]['enabled'] for k in 'ab'}
-            return plan(action, params, control, fota_before=before)
+            return plan(action, params, control, fota_before=before, gui=True)
 
     def confirmation(self, action, params):
         params = normalized(action, params)
@@ -366,7 +366,7 @@ class App:
                 result = public_result(operation.execute(
                     session, confirmed=job['_confirmed'], finished=finished,
                     expected_control=job['plan'].get('boot_before'),
-                    expected_fota=job['plan'].get('fota')))
+                    expected_fota=job['plan'].get('fota'), gui=True))
                 with self.lock:
                     if params.get('preview'):
                         apply = dict(params, plan_digest=result['plan']['plan_digest'])

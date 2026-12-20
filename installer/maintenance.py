@@ -177,6 +177,8 @@ def preflight(session, operation, control):
         if path.stat().st_size != length or digest(path) != expected:
             raise ValueError('Wrong capacity or changed input')
         current[n] = session.call('hash', n, 0, length)[0].decode()
+    if operation.restore_state:
+        device.check_restore_state(info, windows, session.call('read', 1, 2048, 512)[0], operation.restore_state)
     return windows, current
 
 

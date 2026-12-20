@@ -112,7 +112,7 @@ Open **Recovery & Maintenance** on the home screen (same **Prepare → Connect**
 
 - **Create Backup** — Saves a new backup (`pre-install-stock` on unmodified stock, or `maintenance-snapshot` after OpenWrt/loader install) and automatically verifies every file.
 - **Restore Stock Firmware** — Uses a `pre-install-stock` backup to remove OpenWrt (`p44`–`p46`) and the Slot B loader, restoring stock `p39` overlay, `p43`, GPT, and original FOTA flags (while keeping current NV partitions).
-- **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot.
+- **Restore Selected Parts** — Restores individual stock partitions (`p25`/`p26`, `p38`/`p39`, or same-size `p43`) from a same-device backup while booted in the opposite stock slot. If the healthy, running, preferred recovery slot has retry 3 and all other checks pass, the GUI includes reselection in the confirmed opposite-slot restore. Review both slots in Technical Details. This clears both retry counts in p1 without rebooting. An identical restore writes nothing. If later checks fail, p1 may already have changed. The CLI requires a separate `device-boot-slot` operation.
 - **Update Boot Loader** — Checks the installed Slot B kit and updates a recognized earlier loader to the bundled version.
 - **Reinstall OpenWrt (Reset)** — Clean-reinstalls `sysupgrade.bin` and resets OpenWrt settings while preserving stock firmware, the loader, `p46`, and boot control.
 - **Switch Boot Slot** — Selects the preferred slot for the next boot and clears pending retry counts for both successful slots. Selecting the current preference can also clear the counts.

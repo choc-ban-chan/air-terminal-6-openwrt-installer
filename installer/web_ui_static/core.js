@@ -200,6 +200,13 @@ function showErr(e){
     for(const h of hints){
       if(h)box.append(el('div',{className:'alert-hint',textContent:h}));
     }
+    if(f.reselected){
+      const slot='Slot '+f.reselected.toUpperCase();
+      const msg=lang==='ja'
+        ? slot+' の再選択（p1）は書き込み・照合済みです。'+(f.restore_started?'復元の完了は確認できません。':'復元対象には書き込んでいません。')
+        : slot+' reselection (p1) was written and verified. '+(f.restore_started?'Restore completion is unconfirmed.':'No restore write started.');
+      box.append(el('div',{className:'alert-hint',textContent:msg}));
+    }
     if(f.last_write){
       const describe=w=>w.target+(w.offset!=null?' +'+w.offset+' ('+w.length+' B)':'');
       const lines=[t('err_last_op_lbl')+': '+f.last_write.operation+' '+describe(f.last_write)];

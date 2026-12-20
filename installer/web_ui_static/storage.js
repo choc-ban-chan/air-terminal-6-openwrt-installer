@@ -154,11 +154,7 @@ function bcabPathText(pred){
     slot_switch_risk:'bcab_path_switch_risk',
     unknown:'bcab_path_unknown'
   };
-  const label=t(map[pred.path]||'bcab_path_unknown');
-  if(typeof pred.preferred_retry==='number'&&pred.path!=='unknown'){
-    return label+' ('+t('bcab_retry_count_suffix')+': '+pred.preferred_retry+')';
-  }
-  return label;
+  return t(map[pred.path]||'bcab_path_unknown');
 }
 
 function buildSlotStrip(st,bc){
@@ -174,9 +170,6 @@ function buildSlotStrip(st,bc){
         flags.length?el('span',{className:'slot-flags',textContent:flags.join(' · ')}):null
       ),
       el('div',{className:'slot-det'},t('detected')+': ',el('strong',{textContent:slotContentLabel(slot,st)})),
-      el('div',{className:'slot-det'},
-        t('bcab_retry_lbl')+': ',el('strong',{textContent:String(info.retry)})
-      ),
       el('div',{className:'slot-det'},
         t('bcab_prio_lbl')+': ',el('strong',{textContent:String(info.priority)}),
         ' · '+t('bcab_succ_lbl')+': ',el('strong',{textContent:String(info.success)})

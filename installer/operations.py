@@ -45,7 +45,20 @@ def edits_fota(action, params):
             (action == 'setup' and params.get('prevent_updates')))
 
 
-def plan(action, params, control=None, checked=False, evidence=None, statuses=None, fota_before=None):
+def restore_reselection(action, params, control, gui):
+    if not gui or action != 'selective-restore' or not control:
+        return None
+    slot = params['recovery_slot']
+    other = 'b' if slot == 'a' else 'a'
+    if (control['supported'] and slot == control['booted_slot'] == control['preferred_slot']
+            and control[slot]['retry'] == 3
+            and set(maintenance.selection(action, params)) <= set(maintenance.GROUPS[other])):
+        return slot
+    return None
+
+
+def plan(action, params, control=None, checked=False, evidence=None, statuses=None, fota_before=None,
+         *, gui=False):
     """Describe potential writes offline and exact BCAB effects when inspected."""
     slot = 'b' if action == 'setup' else params.get('slot') if action == 'boot-slot' else None
     changes = list(WRITES[action])
@@ -105,6 +118,10 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
             verification.update(sha256='verified', format='verified')
     impact = dict(changes_boot_slot=None if slot else False, boot_slot_before=None,
                   boot_slot_after=None, retry_reset=None if slot else [], misc_write=None)
+    reselect = restore_reselection(action, params, control, gui)
+    if reselect and changes:
+        slot = reselect
+        changes.insert(0, 'p1 BCAB')
     if control:
         if action in ('setup', 'install') and not device.install_control(control):
             raise ValueError('Slot B boot-control profile is not qualified. Review boot-slot separately.')
@@ -122,7 +139,9 @@ def plan(action, params, control=None, checked=False, evidence=None, statuses=No
     if slot and not control:
         warnings.append('MAY_RESET_BOTH_RETRIES')
     if control and stock_inputs(action, params):
-        maintenance.guard(control, params['recovery_slot'], maintenance.selection(action, params))
+        # An identical restore can pass the simulated guard without writing p1.
+        recovery = boot.impact(control, reselect)['boot_after'] if reselect else control
+        maintenance.guard(recovery, params['recovery_slot'], maintenance.selection(action, params))
     elif control and action in ('reflash', 'image-write', 'loader-update'):
         if control['booted_slot'] == 'a':
             if not params.get('recovery_backup'):
@@ -211,6 +230,8 @@ def session_failure(error, session, message=None):
     started = bool(session and getattr(session, 'write_started', False))
     last = getattr(session, 'last_write', None)
     detail = failure(error, message, started, last_write=last)
+    if getattr(session, 'reselected', None) in ('a', 'b'):
+        detail.update(reselected=session.reselected, restore_started=(last or {}).get('operation') == 'restore-part')
     if started:
         detail.update(last_request=getattr(session, 'last_request', None),
                       last_write=last, readbacks=list(getattr(session, 'readbacks', [])))
@@ -399,7 +420,8 @@ class Operation:
         finished('slot')
         return result
 
-    def execute(self, session, confirmed=False, finished=lambda step: None, review=None, expected_control=None, expected_fota=None):
+    def execute(self, session, confirmed=False, finished=lambda step: None, review=None,
+                expected_control=None, expected_fota=None, *, gui=False):
         action, p = self.action, self.params
         if not plan(action, p)['confirmation_required']:
             return self.dispatch(session, finished)
@@ -421,7 +443,10 @@ class Operation:
         if action in ('install', 'rollback') or self.inputs:
             evidence.append(self.saved[0]['files'])
         if self.inputs:
-            _, self.reviewed = maintenance.preflight(session, self, self.control)
+            reselect = restore_reselection(action, p, self.control, gui)
+            recovery = boot.impact(self.control, reselect)['boot_after']
+            self.restore_state = (info, windows, sector) if reselect else None
+            _, self.reviewed = maintenance.preflight(session, self, recovery)
             evidence.append(self.reviewed)
         elif action in ('reflash', 'image-write', 'loader-update'):
             self.check_loader(session, info, sector)
@@ -438,7 +463,7 @@ class Operation:
             if expected_fota and any(before[k] != expected_fota[k]['before'] for k in 'ab'):
                 raise ValueError('FOTA state changed since confirmation. Inspect again.')
             evidence.append({k: hashlib.sha256(data).hexdigest() for k, (data, _) in self.fota_review.items()})
-        details = plan(action, p, self.control, True, evidence, statuses, before)
+        details = plan(action, p, self.control, True, evidence, statuses, before, gui=gui)
         session.event({'plan': details})
         if p.get('preview'):
             return {'plan': details, 'device_checked': True}
@@ -457,8 +482,13 @@ class Operation:
         current = device.disk_windows(session, info['bytes'])
         if windows.front != current.front or windows.back != current.back:
             raise ValueError('GPT changed since planning')
-        result = self.dispatch(session, finished)
         expected = boot.boot_control(sector, details['selected_slot'])
+        if action == 'selective-restore' and details['misc_write']:
+            backup.recheck(self.backup, self.saved[0])
+            device.device_boot_slot(session, reselect, self.control, restore_state=self.restore_state)
+            self.control = details['boot_after']
+            self.restore_state = info, windows, expected
+        result = self.dispatch(session, finished)
         if session.call('read', 1, 2048, 512)[0] != expected:
             raise ValueError('BCAB readback differs from plan')
         return dict(result, plan=details)

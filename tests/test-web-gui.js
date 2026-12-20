@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Full production GUI regression test: DOM construction (zero innerHTML),
-// bilingual JA/EN switching, D1 zero-based retry & 4-element BCAB display,
+// bilingual JA/EN switching, boot predictions and hidden counters display,
 // 6-step wizard, 3-group 8-action maintenance flows, live preview -> plan_digest ->
 // 120s confirm token lifecycle, warning codes, structured errors, and reconnect.
 const assert = require('node:assert/strict');
@@ -293,7 +293,7 @@ async function testBcabSevenStatesAndZeroBasedRetry() {
     currentBc = s.bc;
     await vm.runInContext('loadConfig()', context);
     const txt = doc.getElementById('status-mount').textContent;
-    assert.ok(txt.includes('未完了起動回数'), `Missing 0-based retry label for ${s.name}`);
+    assert.ok(!/未完了起動回数|次回カウント/.test(txt), `Unexpected counter for ${s.name}`);
     assert.ok(!txt.includes('残り'), `Must never display remaining tries wording (${s.name})`);
     assert.ok(txt.includes('冷間起動'), `Missing cold boot prediction (${s.name})`);
     assert.ok(txt.includes('温間再起動'), `Missing warm reboot prediction (${s.name})`);
@@ -301,7 +301,7 @@ async function testBcabSevenStatesAndZeroBasedRetry() {
     if (s.name === 'a-preferred') assert.ok(txt.includes('Slot A が優先'), 'Missing select_b guidance on A preferred');
     if (s.name === 'unsupported') assert.ok(txt.includes('非対応'), 'Missing unsupported BCAB guidance');
   }
-  console.log('PASS D1 0-based retry & 4-element BCAB rendering across all 7 states');
+  console.log('PASS Boot predictions without counters rendering across all 7 states');
 }
 
 async function testMaintenanceEightActionsAndLivePreviewFlow() {
@@ -488,7 +488,7 @@ async function testMaintenanceEightActionsAndLivePreviewFlow() {
   slotA.checked = true;
   slotA.onchange();
   await flush();
-  assert.ok(doc.getElementById('slot-mode-note').textContent.includes('reset to 0'));
+  assert.ok(doc.getElementById('slot-mode-note').textContent.includes('Retry booting from this slot'));
   assert.equal(doc.getElementById('act-check').disabled, false, 'Rearm on same preferred slot must remain confirmable');
 
   // Check input change invalidates live preview and confirmation
@@ -527,6 +527,23 @@ async function testMaintenanceEightActionsAndLivePreviewFlow() {
   vm.runInContext("openActionView('reflash')", context);
   await flush();
   assert.ok(doc.getElementById('act-mount').textContent.includes('Switch Boot Slot'));
+
+  for (const language of ['ja','en']) {
+    const [impact, tech] = vm.runInContext(`(() => {
+      lang='${language}';
+      actState.selRecoverySlot='a';
+      const before={booted_slot:'a',preferred_slot:'a',a:{retry:3},b:{retry:1}};
+      const after={...before,a:{retry:0},b:{retry:0},cold:{},warm:{}};
+      const plan={changes:['p1 BCAB','p38'],boot_before:before,boot_after:after,
+        misc_write:{partition:'p1',offset:2048,bytes:512,reason:'rearm'}};
+      showErr({failure:{code:'write_uncertain',reselected:'a',restore_started:false}});
+      return [actionImpactData('selective-restore',plan),formatPlanTech(plan)];
+    })()`, context);
+    assert.ok(impact.change.includes('p1') && impact.change.includes('p38'));
+    assert.ok(!impact.keep.includes('p1') && !impact.erase.includes('p1'));
+    assert.ok(tech.includes('A 3->0, B 1->0') && tech.includes('p1 +2048 (512 B'));
+    assert.ok(doc.getElementById('alert').textContent.includes(language==='ja'?'復元対象には書き込んでいません':'No restore write started'));
+  }
 
   // Check structured write_uncertain error display
   vm.runInContext(`showErr(Object.assign(Error('Device response deadline expired'), {

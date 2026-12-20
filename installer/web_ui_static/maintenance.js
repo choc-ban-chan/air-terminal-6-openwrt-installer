@@ -355,18 +355,23 @@ function actionImpactData(id,planObj){
     };
   }
   if(id==='selective-restore'){
-    const targets=planObj?.changes?.length?planObj.changes.join(', '):actState.selTarget;
+    const targets=planObj?.changes?.length?planObj.changes.filter(n=>n!=='p1 BCAB').join(', '):actState.selTarget;
+    const slot='Slot '+actState.selRecoverySlot.toUpperCase();
+    const first=planObj?.misc_write
+      ? (isJa?'先に '+slot+' を再選択し、起動情報（p1）を更新します。自動では再起動しません。':'First reselect '+slot+' and update boot control (p1). No automatic reboot. ')
+      : '';
+    const same=planObj?.changes?.length===0;
     return {
-      change:isJa
+      change:same?t('imp_unchanged'):first+(isJa
         ? 'バックアップ「'+(actState.selBackup.trim()||'（未指定）')+'」から選択領域（'+targets+'）を書き戻します（変更不要な領域はスキップ）。'
-        : 'Restores selected target ('+targets+') from "'+(actState.selBackup.trim()||'(not set)')+'" (unchanged partitions are skipped).',
+        : 'Restores selected target ('+targets+') from "'+(actState.selBackup.trim()||'(not set)')+'" (unchanged partitions are skipped).'),
       keep:isJa
-        ? '未選択領域、個体固有データ、GPT、起動制御（p1）、保護対象の復旧スロット（Slot '+actState.selRecoverySlot.toUpperCase()+'）、OpenWrt（p44〜p46）。'
-        : 'Unselected partitions, device identity, GPT, boot control (p1), protected recovery slot (Slot '+actState.selRecoverySlot.toUpperCase()+'), and OpenWrt (p44–p46).',
-      erase:planObj&&planObj.changes&&!planObj.changes.length
+        ? '個体固有データ、GPT、起動優先順、保護対象の復旧スロット（Slot '+actState.selRecoverySlot.toUpperCase()+'）、OpenWrt（p44〜p46）。'
+        : 'Device identity, GPT, slot priority, protected recovery slot (Slot '+actState.selRecoverySlot.toUpperCase()+'), and OpenWrt (p44–p46).',
+      erase:same
         ? t('imp_none')
         : (isJa?'選択した領域（'+targets+'）の現在の内容。':'Current contents of '+targets+'.'),
-      reboot:t('imp_reboot_rec'),
+      reboot:same?t('imp_reboot_no'):t('imp_reboot_rec'),
       next:t('imp_unchanged')+' ('+prefStr+')'
     };
   }
@@ -400,17 +405,10 @@ function actionImpactData(id,planObj){
   if(id==='boot-slot'){
     const targetName='Slot '+actState.bootSlot.toUpperCase();
     const samePref=bc&&bc.preferred_slot===actState.bootSlot;
-    const targetRetry=bc&&bc[actState.bootSlot]?bc[actState.bootSlot].retry:0;
-    const isNoop=planObj?.boot_before?!planObj.misc_write:(samePref&&targetRetry===0);
-    const isRearm=planObj?.boot_before?(planObj.misc_write&&!planObj.changes_boot_slot):(samePref&&targetRetry>0);
-    const resets=(planObj?.retry_reset||[]).map(s=>'Slot '+s.toUpperCase()).join(', ');
-    const rearmLabel=resets||targetName;
+    const rearm=planObj?.boot_before?!!planObj.misc_write:!!(bc?.a?.retry||bc?.b?.retry);
+    const isNoop=samePref&&!rearm;
     return {
-      change:isNoop
-        ? t('slot_noop_note')
-        : isRearm
-          ? (isJa?targetName+' を優先維持したまま、未完了起動回数（'+rearmLabel+'）を 0 にリセットします。':'Keeps '+targetName+' preferred and resets unfinished attempt counter(s) ('+rearmLabel+') to 0.')
-          : (isJa?'次回優先スロットを '+prefStr+' から '+targetName+' へ変更します'+(resets?'（未完了起動回数リセット: '+resets+'）':'')+'。':'Changes preferred next boot slot from '+prefStr+' to '+targetName+(resets?' (resets attempts: '+resets+')':'')+'.'),
+      change:samePref?t(isNoop?'slot_noop_note':'slot_rearm_note'):targetName+' — '+t('slot_switch_note'),
       keep:isJa?'すべてのファームウェア・設定・ユーザーデータ。':'All firmware, settings, and user data.',
       erase:t('imp_none'),
       reboot:isNoop?t('imp_reboot_no'):t('imp_reboot_yes'),
@@ -695,7 +693,6 @@ function buildActionSetupControls(id){
       const flags=[];
       if(bc&&bc.booted_slot===slot)flags.push(t('slot_flag_booted'));
       if(bc&&bc.preferred_slot===slot)flags.push(t('slot_flag_pref'));
-      const retryTxt=bc&&bc[slot]?t('bcab_retry_lbl')+': '+bc[slot].retry:'';
       radios.append(el('label',{className:'rcard'},
         el('input',{type:'radio',name:'act-boot-slot',value:slot,checked:actState.bootSlot===slot,onchange:()=>{actState.bootSlot=slot;onEdit()}}),
         el('div',{className:'rcard-body'},
@@ -703,8 +700,7 @@ function buildActionSetupControls(id){
             el('strong',{textContent:'Slot '+slot.toUpperCase()}),
             flags.length?el('span',{className:'rcard-flags',textContent:flags.join(' · ')}):null
           ),
-          el('div',{className:'rcard-det'},t('detected')+': ',el('span',{textContent:slotContentLabel(slot,st)})),
-          retryTxt?el('small',{textContent:retryTxt}):null
+          el('div',{className:'rcard-det'},t('detected')+': ',el('span',{textContent:slotContentLabel(slot,st)}))
         )
       ));
     }
