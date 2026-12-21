@@ -1214,19 +1214,19 @@ async function testBackupProgressAndCompletion() {
     let pollIdx = 0;
     const MiB = 1048576;
     const frames = [
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p26', bytes: 32 * MiB, total: 64 * MiB }, events: [{ sequence: 1, kind: 'progress' }], bootstrap: '' },
-      // Duplicate throttled event
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p26', bytes: 32 * MiB, total: 64 * MiB }, events: [], bootstrap: '' },
+      { status: 'running', phase: 'running', progress: { stage: 'backup-read', target: 'p26', bytes: 32 * MiB, total: 640 * MiB }, events: [{ sequence: 1, kind: 'progress' }], bootstrap: '' },
+      // Received item is being checked and saved.
+      { status: 'running', phase: 'running', progress: { stage: 'backup-save', target: 'p26', bytes: 64 * MiB, total: 640 * MiB }, events: [], bootstrap: '' },
       // Target switch to p43
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 128 * MiB, total: 512 * MiB }, events: [{ sequence: 2, kind: 'progress' }], bootstrap: '' },
+      { status: 'running', phase: 'running', progress: { stage: 'backup-read', target: 'p43', bytes: 192 * MiB, total: 640 * MiB }, events: [{ sequence: 2, kind: 'progress' }], bootstrap: '' },
       // Retry (bytes reset lower on same target)
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 16 * MiB, total: 512 * MiB }, events: [{ sequence: 3, kind: 'progress' }], bootstrap: '' },
+      { status: 'running', phase: 'running', progress: { stage: 'backup-read', target: 'p43', bytes: 80 * MiB, total: 640 * MiB }, events: [{ sequence: 3, kind: 'progress' }], bootstrap: '' },
       // Unknown total
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 24 * MiB, total: 0 }, events: [{ sequence: 4, kind: 'progress' }], bootstrap: '' },
+      { status: 'running', phase: 'running', progress: { stage: 'backup-read', target: 'p43', bytes: 24 * MiB, total: 0 }, events: [{ sequence: 4, kind: 'progress' }], bootstrap: '' },
       // 100% received while still running -> verifying/saving, NOT succeeded yet
-      { status: 'running', phase: 'running', progress: { stage: 'read', target: 'p43', bytes: 512 * MiB, total: 512 * MiB }, events: [{ sequence: 5, kind: 'progress' }], bootstrap: '' },
+      { status: 'running', phase: 'running', progress: { stage: 'backup-verify', target: 'p43', bytes: 640 * MiB, total: 640 * MiB }, events: [{ sequence: 5, kind: 'progress' }], bootstrap: '' },
       // Finishing phase
-      { status: 'running', phase: 'finishing', progress: { stage: 'read', target: 'p43', bytes: 512 * MiB, total: 512 * MiB }, events: [{ sequence: 6, kind: 'phase', phase: 'finishing' }], bootstrap: '' },
+      { status: 'running', phase: 'finishing', progress: { stage: 'backup-verify', target: 'p43', bytes: 640 * MiB, total: 640 * MiB }, events: [{ sequence: 6, kind: 'phase', phase: 'finishing' }], bootstrap: '' },
       // Complete
       { status: 'complete', phase: 'complete', events: [{ sequence: 7, kind: 'complete' }], bootstrap: '', result: { files: 46, kind: 'maintenance-snapshot' } },
     ];
@@ -1257,30 +1257,32 @@ async function testBackupProgressAndCompletion() {
     await vm.runInContext(`startJobUI('backup', { listen: '192.168.3.250', backup: ${JSON.stringify(savedPath)} }, null)`, context);
     await flush();
 
-    // p26 50%
+    // Aggregate received while reading p26
     assert.equal(snapshots[0].hidden, false);
-    assert.equal(snapshots[0].scope, labels.prog_scope_area);
-    assert.equal(snapshots[0].pct, '50%');
+    assert.equal(snapshots[0].scope, labels.prog_scope_backup);
+    assert.equal(snapshots[0].pct, '5%');
     assert.ok(snapshots[0].target.includes('p26'));
-    assert.equal(snapshots[0].bytes, '32.0 / 64.0 MiB');
-    // target switch p43 25%
-    assert.equal(snapshots[2].pct, '25%');
+    assert.equal(snapshots[0].bytes, '32.0 / 640.0 MiB');
+    assert.equal(snapshots[1].pct, '10%');
+    assert.ok(snapshots[1].target.includes(labels.prog_backup_save));
+    // Aggregate received after switching to p43
+    assert.equal(snapshots[2].pct, '30%');
     assert.ok(snapshots[2].target.includes('p43'));
-    assert.equal(snapshots[2].bytes, '128.0 / 512.0 MiB');
+    assert.equal(snapshots[2].bytes, '192.0 / 640.0 MiB');
     // retry drops back cleanly
-    assert.equal(snapshots[3].pct, '3%');
-    assert.equal(snapshots[3].bytes, '16.0 / 512.0 MiB');
+    assert.equal(snapshots[3].pct, '12%');
+    assert.equal(snapshots[3].bytes, '80.0 / 640.0 MiB');
     // unknown total clears % and shows unknown-total text
     assert.equal(snapshots[4].pct, '');
     assert.ok(snapshots[4].bytes.includes('24.0 MiB'));
     assert.ok(snapshots[4].bytes.includes(labels.prog_unknown_total));
-    // 100% received != succeeded
-    assert.equal(snapshots[5].pct, '100%');
-    assert.equal(snapshots[5].scope, labels.prog_scope_verify);
-    assert.ok(snapshots[5].target.includes(labels.prog_stage_received_verifying));
+    // All bytes received is not completion
+    assert.equal(snapshots[5].pct, '');
+    assert.equal(snapshots[5].scope, labels.prog_scope_backup);
+    assert.ok(snapshots[5].target.includes(labels.prog_backup_verify));
     assert.equal(snapshots[5].doneHidden, true);
     // finishing
-    assert.equal(snapshots[6].scope, labels.prog_scope_verify);
+    assert.equal(snapshots[6].scope, labels.prog_scope_activity);
     assert.equal(snapshots[6].target, labels.prog_stage_finishing);
     assert.equal(snapshots[6].doneHidden, true);
     // complete: progress hidden, done screen shows saved path, omits compressed size since API didn't provide it
@@ -1291,7 +1293,7 @@ async function testBackupProgressAndCompletion() {
     assert.ok(doneTxt.includes('46'));
     assert.ok(!doneTxt.includes(labels.result_compressed_size), 'Must not fabricate compressed size when API omits it');
   }
-  console.log('PASS Backup progress UI (current area, switch, retry, unknown total, 100% verifying vs complete, saved path)');
+  console.log('PASS Backup progress UI (aggregate, save, switch, retry, unknown total, verification, saved path)');
 }
 
 async function testLoaderPolishEmptyDetailsAndLongPaths() {

@@ -313,7 +313,7 @@ async function poll(id,action,opts){
     const finishing=job.phase==='finishing';
     if(!activeWork||(!p&&!finishing)){
       wrap.hidden=true;
-        return;
+      return;
     }
     const stage=finishing?'finishing':String(p?.stage||'');
     const target=finishing?'':String(p?.target||'');
@@ -322,14 +322,15 @@ async function poll(id,action,opts){
     const backup=stage.startsWith('backup-');
     const bytes=hasBytes?p.bytes:0, total=hasTotal?p.total:0;
     const valid=backup&&hasBytes&&hasTotal&&bytes<=total;
+    const showRatio=valid&&(stage==='backup-read'||stage==='backup-save')&&bytes<total;
     const age=Number.isFinite(job.progress_age_seconds)?Math.max(0,job.progress_age_seconds):null;
     const scopeEl=$('run-progress-scope'), pctEl=$('run-progress-pct');
     const barEl=$('run-progress-bar'), tgtEl=$('run-progress-target'), bytesEl=$('run-progress-bytes');
     wrap.hidden=false;
     if(scopeEl)scopeEl.textContent=t(backup?'prog_scope_backup':'prog_scope_activity');
-    if(pctEl)pctEl.textContent=valid&&stage==='backup-read'&&bytes<total?Math.floor(bytes/total*100)+'%':'';
+    if(pctEl)pctEl.textContent=showRatio?Math.floor(bytes/total*100)+'%':'';
     if(barEl){
-      if(valid&&stage==='backup-read'&&bytes<total)barEl.value=bytes/total*100;
+      if(showRatio)barEl.value=bytes/total*100;
       else if(typeof barEl.removeAttribute==='function')barEl.removeAttribute('value');
     }
     const stageMap={'backup-read':'prog_backup_read','backup-save':'prog_backup_save','backup-verify':'prog_backup_verify',read:'prog_stage_read','boot-read':'prog_stage_boot_read',hash:'prog_stage_hash',write:'prog_stage_write',readback:'prog_stage_readback',finishing:'prog_stage_finishing'};

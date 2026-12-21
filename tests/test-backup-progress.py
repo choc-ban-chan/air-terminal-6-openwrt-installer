@@ -26,14 +26,19 @@ class Session:
         raise AssertionError(op)
 
 class BackupProgress(unittest.TestCase):
-    def run_backup(self, session):
-        state={'overlay':{'installed':True,'prefix_bytes':1}, 'protected':{}}
+    def run_backup(self, session, stock=False):
+        state={'overlay':{'installed':not stock,'prefix_bytes':1}, 'protected':{}}
         windows=SimpleNamespace(parts={1:{'size':1}}, front=b'aa', back=b'bbb')
-        sizes={'gpt-front':2,'gpt-back':3,'p1':4}
+        sizes={'gpt-front':2,'gpt-back':3,('p43' if stock else 'p1'):4}
         def fota(session, slot): return {'prefix_bytes':1}
+        def verify(session, directory, size, runtime):
+            session.event({'stage':'read','target':'p43','bytes':1,'total':4})
+            session.event({'stage':'hash','target':'p43','bytes':2,'total':4})
+            session.event({'stage':'stage','bytes':1,'total':1})
+            return True
         with tempfile.TemporaryDirectory() as tmp, patch.object(device,'device_state',return_value=(state,windows)), \
              patch.object(device,'check_layout'), patch.object(device.backup,'inventory',return_value=sizes), \
-             patch.object(device,'fota_snapshot',side_effect=fota), patch.object(device.backup,'finish'):
+             patch.object(device,'fota_snapshot',side_effect=fota), patch.object(device,'stock_data_checked',side_effect=verify), patch.object(device.backup,'finish'):
             return device.device_backup(session, Path(tmp)/'backup')
     def test_aggregate_and_final_check(self):
         s=Session(); self.run_backup(s)
@@ -48,6 +53,13 @@ class BackupProgress(unittest.TestCase):
         self.assertNotIn('backup-verify',[x.get('stage') for x in s.events])
         self.assertEqual(s.events[-1]['bytes'],9) # received, not verified or saved
         self.assertEqual(s.events[-1]['stage'],'backup-save')
+    def test_stock_verification_does_not_replace_gui_state(self):
+        s=Session(); self.run_backup(s, stock=True)
+        self.assertEqual(s.events[-1]['stage'], 'backup-verify')
+        self.assertNotIn('read', [e.get('stage') for e in s.events])
+        self.assertNotIn('hash', [e.get('stage') for e in s.events])
+        self.assertNotIn('stage', [e.get('stage') for e in s.events])
+
     def test_cli_events_remain_original(self):
         s=Session(gui=False); self.run_backup(s)
         self.assertEqual([x['stage'] for x in s.events],['read','read'])

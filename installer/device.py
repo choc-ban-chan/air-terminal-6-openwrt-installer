@@ -219,17 +219,27 @@ def device_backup(session, directory, runtime=None):
         if key.startswith('p') and key != 'p43':
             state['protected'][key[1:]] = row['raw_sha256']
     report(dict(stage='backup-verify', bytes=completed, total=total))
-    if session.call('write-count')[0] != counter:
-        raise ValueError('device changed during backup')
-    if state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
-        raise ValueError('Slot B prefix changed during backup')
-    if kind == backup.STOCK:
-        state['p43_checked'] = stock_data_checked(session, directory, sizes['p43'], runtime)
-        if not state['p43_checked']:
-            kind = backup.SNAPSHOT
-    data = {'version': 1, 'kind': kind, 'device': state, 'files': files}
-    backup.finish(directory, data)
-    return data
+    original_event = session.event
+    def verify_event(value):
+        # These are auxiliary reads, not another backup transfer. Keep the
+        # verification state until publication has really finished.
+        if not hasattr(session, 'backup_event'):
+            original_event(value)
+    session.event = verify_event
+    try:
+        if session.call('write-count')[0] != counter:
+            raise ValueError('device changed during backup')
+        if state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:
+            raise ValueError('Slot B prefix changed during backup')
+        if kind == backup.STOCK:
+            state['p43_checked'] = stock_data_checked(session, directory, sizes['p43'], runtime)
+            if not state['p43_checked']:
+                kind = backup.SNAPSHOT
+        data = {'version': 1, 'kind': kind, 'device': state, 'files': files}
+        backup.finish(directory, data)
+        return data
+    finally:
+        session.event = original_event
 
 
 def match_overlay(session, slot, saved):
