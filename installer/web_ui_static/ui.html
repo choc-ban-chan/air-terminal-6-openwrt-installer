@@ -266,17 +266,20 @@
 
       <div id="run-progress-wrap" class="run-progress" hidden>
         <div class="run-progress-head">
-          <span id="run-progress-scope" class="run-progress-scope"></span>
+          <span id="run-progress-target" class="run-progress-target"></span>
           <span id="run-progress-pct" class="run-progress-pct"></span>
         </div>
-        <progress id="run-progress-bar" max="100" value="0"></progress>
+        <div class="progress-track" aria-hidden="true">
+          <div id="run-progress-fill" class="progress-fill"></div>
+        </div>
+        <progress id="run-progress-bar" class="sr-only-progress" max="100" value="0"></progress>
         <div class="run-progress-meta">
-          <span id="run-progress-target"></span>
+          <span id="run-progress-scope" class="run-progress-scope"></span>
           <span id="run-progress-bytes"></span>
         </div>
       </div>
 
-      <p class="hint mt12" id="progress-label"></p>
+      <p class="hint mt12 run-stall-note" id="progress-label" hidden></p>
       <div class="btn-row center-row mt16" id="run-cancel-wrap" hidden>
         <button type="button" id="btn-cancel-wait" data-i18n="cancel_wait"></button>
       </div>

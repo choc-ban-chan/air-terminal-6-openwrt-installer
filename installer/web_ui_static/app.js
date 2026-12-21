@@ -4,10 +4,11 @@ function renderStepper(){
   elBox.replaceChildren();
   if(mode==='install'){
     const keys=['step_prepare','step_connect','step_image','step_layout','step_backup_opt','step_review'];
+    const cur=busy?7:step;
     keys.forEach((k,i)=>{
       const n=i+1;
-      const cls=step>6?'done':(step===n?'active':step>n?'done':'');
-      elBox.append(el('span',{className:'step-pill'+(cls?' '+cls:''),textContent:(step>n?'✓ ':n+'. ')+t(k)}));
+      const cls=cur>6?'done':(cur===n?'active':cur>n?'done':'');
+      elBox.append(el('span',{className:'step-pill'+(cls?' '+cls:''),textContent:(cur>n?'✓ ':n+'. ')+t(k)}));
     });
   }else{
     const keys=['step_prepare','step_connect','rec_step_choose','rec_step_action','rec_step_run'];

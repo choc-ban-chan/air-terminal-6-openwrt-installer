@@ -130,19 +130,20 @@ function setupImpactData(params,planObj){
   const isJa=lang==='ja';
   const four=params.p45_sectors!==null;
   const lay=four?t('layout_4'):t('layout_3');
-  const fotaNote=params.prevent_updates?(isJa?'、純正自動更新のブロック':' and stock auto-update blocking'):'';
+  const fotaNote=params.prevent_updates?(isJa?' → 純正自動更新ブロック':', block stock auto-updates'):'';
   return {
     change:isJa
-      ? '導入前の標準バックアップを「'+params.backup+'」へ保存した後'+fotaNote+'、'+lay+'構成で OpenWrt と起動ローダーを導入し、Slot B を次回起動先に設定します。'
-      : 'Saves the pre-install stock backup to "'+params.backup+'"'+fotaNote+', installs OpenWrt and the boot loader ('+lay+'), and prepares Slot B for next boot.',
+      ? '標準バックアップ保存'+fotaNote+' → OpenWrt と起動ローダー導入（'+lay+'） → Slot B を起動先に設定'
+      : 'Save stock backup'+fotaNote+' → install OpenWrt and boot loader ('+lay+') → prepare Slot B',
     keep:isJa
-      ? '純正ファームウェア保護部（Slot A・boot0/1・校正データ）、個体情報、PC に保存したバックアップ。'
-      : 'Protected stock firmware (Slot A, boot0/1, calibration), device identity, and the backup saved on your PC.',
+      ? '純正ファームウェア保護部（Slot A・boot0/1・校正データ）、個体情報、バックアップ'
+      : 'Protected stock firmware (Slot A, boot0/1, calibration), device identity, and backup',
     erase:isJa
-      ? '既存の p43 空き領域を再構成して OpenWrt 用パーティションを作成します。'
-      : 'Shrinks p43 and repartitions its remaining space for OpenWrt.',
+      ? '既存の p43 空き領域（OpenWrt 用に再分割）'
+      : 'Unused space in p43 (repartitioned for OpenWrt)',
+    minorErase:true,
     reboot:t('imp_reboot_yes'),
-    next:isJa?'Slot B（導入後の OpenWrt）':'Slot B (OpenWrt after install)'
+    next:isJa?'Slot B（OpenWrt）':'Slot B (OpenWrt)'
   };
 }
 

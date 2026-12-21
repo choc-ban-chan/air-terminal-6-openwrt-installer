@@ -1278,11 +1278,11 @@ async function testBackupProgressAndCompletion() {
     assert.ok(snapshots[4].bytes.includes(labels.prog_unknown_total));
     // All bytes received is not completion
     assert.equal(snapshots[5].pct, '');
-    assert.equal(snapshots[5].scope, labels.prog_scope_backup);
+    assert.equal(snapshots[5].scope, labels.prog_scope_verify);
     assert.ok(snapshots[5].target.includes(labels.prog_backup_verify));
     assert.equal(snapshots[5].doneHidden, true);
     // finishing
-    assert.equal(snapshots[6].scope, labels.prog_scope_activity);
+    assert.equal(snapshots[6].scope, '');
     assert.equal(snapshots[6].target, labels.prog_stage_finishing);
     assert.equal(snapshots[6].doneHidden, true);
     // complete: progress hidden, done screen shows saved path, omits compressed size since API didn't provide it

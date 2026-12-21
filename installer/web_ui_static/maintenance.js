@@ -384,6 +384,7 @@ function actionImpactData(id,planObj){
         ? 'OpenWrt 本体（p44/p45）・設定・追加パッケージ・p46・純正 SquashFS 先頭領域・GPT・起動制御（p1）。'
         : 'OpenWrt OS (p44/p45), settings, packages, p46, stock SquashFS prefix, GPT, and boot control (p1).',
       erase:isJa?'差し替え前の旧起動ローダーファイルのみ。':'Only the previous boot loader files being replaced.',
+      minorErase:true,
       reboot:t('imp_reboot_rec'),
       next:t('imp_unchanged')+' ('+prefStr+')'
     };
@@ -617,10 +618,9 @@ function buildActionSetupControls(id){
     const dr=loaderComparison();
     const installed=dr?(dr.current_version||t('loader_unversioned')):installedLoaderText(st?.overlay);
     wrap.append(el('dl',{className:'summary-dl'},
-      el('dt',{textContent:t('loader_installed')}),el('dd',{textContent:installed}),
+      el('dt',{textContent:t('loader_installed')}),el('dd',{textContent:installed+(!dr&&st?.overlay?.installed?' · '+t('loader_unchecked'):'')}),
       el('dt',{textContent:t('loader_bundled')}),el('dd',{textContent:dr?.target_version||config?.bundled_loader_version||t('unknown')})
     ));
-    if(!dr&&st?.overlay?.installed)wrap.append(el('p',{className:'hint',textContent:t('loader_unchecked')}));
     wrap.append(el('p',{className:'info-note',textContent:t('loader_check_hint')}));
     wrap.append(el('label',{className:'check-line'},
       el('input',{type:'checkbox',checked:actState.loaderSlotAMode,onchange:e=>{

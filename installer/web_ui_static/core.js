@@ -305,14 +305,18 @@ async function poll(id,action,opts){
   function hideProgress(){
     const wrap=$('run-progress-wrap');
     if(wrap)wrap.hidden=true;
+    const lbl=$('progress-label');
+    if(lbl){lbl.textContent='';lbl.hidden=true;lbl.className='hint mt12 run-stall-note'}
   }
   function updateProgressUI(job,activeWork){
     const wrap=$('run-progress-wrap');
     if(!wrap)return;
     const p=job.progress;
     const finishing=job.phase==='finishing';
+    const lbl=$('progress-label');
     if(!activeWork||(!p&&!finishing)){
       wrap.hidden=true;
+      if(lbl){lbl.textContent='';lbl.hidden=true}
       return;
     }
     const stage=finishing?'finishing':String(p?.stage||'');
@@ -325,18 +329,46 @@ async function poll(id,action,opts){
     const showRatio=valid&&(stage==='backup-read'||stage==='backup-save')&&bytes<total;
     const age=Number.isFinite(job.progress_age_seconds)?Math.max(0,job.progress_age_seconds):null;
     const scopeEl=$('run-progress-scope'), pctEl=$('run-progress-pct');
-    const barEl=$('run-progress-bar'), tgtEl=$('run-progress-target'), bytesEl=$('run-progress-bytes');
+    const barEl=$('run-progress-bar'), fillEl=$('run-progress-fill');
+    const tgtEl=$('run-progress-target'), bytesEl=$('run-progress-bytes');
     wrap.hidden=false;
-    if(scopeEl)scopeEl.textContent=t(backup?'prog_scope_backup':'prog_scope_activity');
-    if(pctEl)pctEl.textContent=showRatio?Math.floor(bytes/total*100)+'%':'';
+    const pct=showRatio?Math.floor(bytes/total*100):null;
+    if(pctEl)pctEl.textContent=pct!==null?pct+'%':'';
     if(barEl){
       if(showRatio)barEl.value=bytes/total*100;
       else if(typeof barEl.removeAttribute==='function')barEl.removeAttribute('value');
     }
+    if(fillEl&&fillEl.style){
+      if(showRatio){
+        fillEl.className='progress-fill';
+        fillEl.style.width=Math.max(0,Math.min(100,bytes/total*100)).toFixed(1)+'%';
+      }else{
+        fillEl.className='progress-fill indeterminate';
+        fillEl.style.width='';
+      }
+    }
     const stageMap={'backup-read':'prog_backup_read','backup-save':'prog_backup_save','backup-verify':'prog_backup_verify',read:'prog_stage_read','boot-read':'prog_stage_boot_read',hash:'prog_stage_hash',write:'prog_stage_write',readback:'prog_stage_readback',finishing:'prog_stage_finishing'};
-    if(tgtEl)tgtEl.textContent=(stageMap[stage]?t(stageMap[stage]):t('prog_scope_activity'))+(target?' · '+target:'');
+    const stageLabel=stageMap[stage]?t(stageMap[stage]):t('prog_scope_activity');
+    if(tgtEl)tgtEl.textContent=target?stageLabel+' · '+target:stageLabel;
+    if(scopeEl){
+      if(stage==='backup-verify')scopeEl.textContent=t('prog_scope_verify');
+      else if(backup)scopeEl.textContent=t('prog_scope_backup');
+      else scopeEl.textContent='';
+    }
     if(bytesEl)bytesEl.textContent=backup&&hasBytes?fmtPair(bytes,valid?total:0):'';
-    $('progress-label').textContent=age===null?'':t('prog_updated')+' '+age+t('elapsed_unit');
+    if(lbl){
+      // Only surface silence elapsed time when there is a noticeable pause (>= 15s)
+      // so normal active transfers stay calm and uncluttered.
+      if(age!==null&&age>=15){
+        lbl.textContent=t('prog_updated')+' '+age+t('elapsed_unit')+' '+t('prog_quiet_note');
+        lbl.className='hint mt12 run-stall-note is-quiet';
+        lbl.hidden=false;
+      }else{
+        lbl.textContent='';
+        lbl.className='hint mt12 run-stall-note';
+        lbl.hidden=true;
+      }
+    }
   }
 
   try{
@@ -376,16 +408,29 @@ async function poll(id,action,opts){
       if(action==='setup'&&job.steps){
         const order=['backup','fota','install','slot'];
         const labels={fota:'step_fota',backup:'step_backup',install:'step_install',slot:'step_slot'};
+        let activeAssigned=false;
         $('setup-checklist').replaceChildren(...order.map(k=>{
           const li=document.createElement('li');
+          const mark=document.createElement('span');
+          mark.className='chk-mark';
           if(!(k in job.steps)){
             li.className='done';
-            li.textContent='– '+t(k==='fota'?'step_fota_skipped':labels[k]);
+            mark.textContent='–';
+            li.append(mark,document.createTextNode(t(k==='fota'?'step_fota_skipped':labels[k])));
             return li;
           }
           const done=!!job.steps[k];
-          if(done)li.className='done';
-          li.textContent=(done?'✓ ':'○ ')+t(labels[k]);
+          if(done){
+            li.className='done';
+            mark.textContent='✓';
+          }else if(!activeAssigned){
+            activeAssigned=true;
+            li.className='active';
+            mark.textContent='›';
+          }else{
+            mark.textContent='○';
+          }
+          li.append(mark,document.createTextNode(t(labels[k])));
           return li;
         }));
       }
@@ -398,39 +443,53 @@ async function poll(id,action,opts){
         $('run-spinner').hidden=false;
         $('run-title').textContent=t('checking_device_title');
         $('run-sub').textContent=t('checking_device_hint');
-        $('progress-label').textContent='';
         hideProgress();
       }else if(needsPowerCycle){
         $('run-spinner').hidden=true;
         $('run-title').textContent=t('connecting');
         $('run-sub').textContent=t('connecting_hint');
-        $('progress-label').textContent='';
         hideProgress();
       }else if(waitingManual){
         $('run-spinner').hidden=false;
         $('run-title').textContent=t('waiting_manual_title');
         $('run-sub').textContent=t('waiting_manual_hint');
-        $('progress-label').textContent='';
         hideProgress();
       }else{
         $('run-spinner').hidden=false;
+        const readOnlyRun=action==='backup'||isPreview||isDryRun||isStatus;
         if(action==='inspect'){
           $('run-title').textContent=t('booting_title');
           $('run-sub').textContent=t('booting_hint');
         }else if(isPreview){
           $('run-title').textContent=t('preview_running_title');
           $('run-sub').textContent=t('preview_running_sub');
+        }else if(isDryRun){
+          $('run-title').textContent=t('run_title_loader_check');
+          $('run-sub').textContent=t('run_sub_readonly');
+        }else if(isStatus){
+          $('run-title').textContent=t('run_title_fota_check');
+          $('run-sub').textContent=t('run_sub_readonly');
         }else if(action==='setup'){
           $('run-title').textContent=t('installing_title');
           $('run-sub').textContent=t('do_not_turn_off');
         }else{
-          $('run-title').textContent=t('running_title');
-          $('run-sub').textContent=t('do_not_turn_off');
+          const titleKey='run_title_'+action;
+          $('run-title').textContent=I18N[lang][titleKey]?t(titleKey):t('running_title');
+          $('run-sub').textContent=t(readOnlyRun?'run_sub_readonly':'do_not_turn_off');
         }
         if(!bootStart)bootStart=Date.now();
-        const sec=Math.floor((Date.now()-bootStart)/1000);
-        $('progress-label').textContent=sec+t('elapsed_unit');
         updateProgressUI(job,activeWork);
+        // Only show a calm boot expectation elapsed time when booting maintenance mode
+        // and no progress payload is present yet.
+        if(activeWork&&!job.progress&&job.phase!=='finishing'){
+          const sec=Math.floor((Date.now()-bootStart)/1000);
+          const lbl=$('progress-label');
+          if(lbl&&sec>=10){
+            lbl.textContent=t('booting_elapsed')+' '+sec+t('elapsed_unit');
+            lbl.className='hint mt12 run-stall-note';
+            lbl.hidden=false;
+          }
+        }
       }
 
       if(job.status==='complete'||job.status==='failed'){
@@ -482,10 +541,13 @@ async function poll(id,action,opts){
           return job;
         }
         step=4;
-        $('done-title').dataset.i18n='rec_done_title';
-        $('done-sub').dataset.i18n='rec_done_sub';
-        $('done-title').textContent=t('rec_done_title');
-        $('done-sub').textContent=t('rec_done_sub');
+        const doneTitleKey=action==='backup'?'rec_done_backup_title':'rec_done_title';
+        const isNoopDone=job.result&&job.result.status==='no-op';
+        const doneSubKey=action==='backup'?'rec_done_backup_sub':isNoopDone?'rec_done_noop_sub':(action==='fota'?'rec_done_fota_sub':(action==='boot-slot'?'rec_done_bootslot_sub':'rec_done_sub'));
+        $('done-title').dataset.i18n=doneTitleKey;
+        $('done-sub').dataset.i18n=doneSubKey;
+        $('done-title').textContent=t(doneTitleKey);
+        $('done-sub').textContent=t(doneSubKey);
         $('btn-done-actions').hidden=false;
         if(typeof renderDoneExtra==='function')renderDoneExtra(action,job);
         renderView();

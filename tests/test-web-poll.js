@@ -75,13 +75,13 @@ async function main() {
   const refused = await scenario([403], 'auth_error');
   assert.deepEqual(refused.delays, []);
   assert.equal(refused.refreshes, 0);
-  for(const [language,translations] of Object.entries({en:{prog_scope_backup:'Backup received',prog_backup_read:'Reading',prog_updated:'Time since last update:'},ja:{prog_scope_backup:'バックアップ受信量',prog_backup_read:'読み取り中',prog_updated:'最終更新から'}})){
+  for(const [language,translations] of Object.entries({en:{prog_scope_backup:'Total backup received',prog_scope_verify:'Verifying and saving',prog_backup_read:'Reading',prog_updated:'No update for',prog_quiet_note:'Large partitions and verification can take time. Keep power on and wait.'},ja:{prog_scope_backup:'バックアップ全体の受信量',prog_scope_verify:'検証・保存中',prog_backup_read:'読み取り中',prog_updated:'前回の更新から',prog_quiet_note:'経っています。大きな領域や検証は時間がかかることがあります。電源を切らずにお待ちください。'}})){
     const base={status:'running',phase:'running',events:[],bootstrap:'',progress_age_seconds:4};
     const responses=[
       {...base,progress:{stage:'backup-read',target:'p1',bytes:25,total:100}},
       {...base,progress:{stage:'backup-read',target:'p2',bytes:55,total:100}},
       {...base,progress:{stage:'backup-save',target:'p2',bytes:100,total:100}},
-      {...base,progress:{stage:'backup-verify',bytes:100,total:100}},
+      {...base,progress:{stage:'backup-verify',bytes:100,total:100},progress_age_seconds:18},
       {...base,progress:{stage:'read',target:'p3',bytes:20,total:40}},
       {...base,progress:{stage:'backup-read',bytes:20}},
       {...base,phase:'finishing'},complete];
@@ -93,7 +93,11 @@ async function main() {
     assert.equal(s[5]['run-progress-pct'].textContent,'');
     assert.equal(s[6]['run-progress-pct'].textContent,'');
     assert.equal(s[1]['run-progress-scope'].textContent,translations.prog_scope_backup);
-    assert.ok(s[1]['progress-label'].textContent.startsWith(translations.prog_updated));
+    assert.equal(s[4]['run-progress-scope'].textContent,translations.prog_scope_verify);
+    assert.equal(s[1]['progress-label'].textContent,'');
+    assert.equal(s[1]['progress-label'].hidden,true);
+    assert.ok(s[4]['progress-label'].textContent.startsWith(translations.prog_updated));
+    assert.equal(s[4]['progress-label'].hidden,false);
     const retried=await scenario([{...base,progress:{stage:'backup-read',bytes:70,total:100}},{...base,progress:{stage:'backup-read',bytes:5,total:100}},{...complete,status:'failed',error:'synthetic job failure'}], 'synthetic job failure', translations);
     assert.equal(retried.snapshots[2]['run-progress-pct'].textContent,'5%');
   }

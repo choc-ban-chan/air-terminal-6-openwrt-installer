@@ -95,7 +95,6 @@ function renderRecoveryState(){
 
   meta.append(
     el('span',null,el('strong',{textContent:t(inst?'installed_badge':st.state==='stock'?'stock_badge':'unknown')+' ('+layoutLabel+')'})),
-    el('span',null,t('running_slot')+': ',el('strong',{textContent:booted?'Slot '+booted.toUpperCase()+(st.stock?' ('+st.stock+')':''):t('unknown')})),
     el('span',null,t('preferred_slot')+': ',el('strong',{textContent:pref?'Slot '+pref.toUpperCase():t('unknown')})),
     el('span',null,t('fota_status')+': ',el('strong',{textContent:fotaText}))
   );
@@ -243,11 +242,12 @@ function renderImpactList(target,data){
   const dl=typeof target==='string'?$(target):target;
   if(!dl)return;
   dl.replaceChildren();
-  const hasErase=data.erase&&data.erase!==t('imp_none');
+  const eraseText=data.erase||t('imp_none');
+  const hasRealErase=!!data.erase&&eraseText!==t('imp_none')&&!data.minorErase;
   const rows=[
     [t('imp_change'),data.change,false],
     [t('imp_keep'),data.keep,false],
-    [t('imp_erase'),data.erase||t('imp_none'),hasErase],
+    [t('imp_erase'),eraseText,hasRealErase],
     [t('imp_reboot'),data.reboot,false],
     [t('imp_next'),data.next,false]
   ];
