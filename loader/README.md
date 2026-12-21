@@ -166,12 +166,14 @@ Immediately after confirming `/sys/kernel/kexec_loaded` is `1`, `stage_kexec()` 
 
 ## Entropy, KASLR, and `rng-seed`
 
-Before `kexec_load`, [`prepare-air6-board`](src/prepare-air6-board.c) populates two independent entropy properties under `/chosen`:
+On each boot, [`prepare-air6-board`](src/prepare-air6-board.c) calls `getrandom()` on the running stock Linux kernel. It puts two fresh seeds in the device tree under `/chosen` before `kexec_load`. This handoff uses the stock kernel's random number generator. It does not require an MT6990 hardware RNG driver in OpenWrt or establish which entropy sources stock Linux used.
 
-- **`kaslr-seed` (8 bytes):** Attempts a non-blocking `getrandom()`. If the stock kernel RNG is not yet initialized (`EAGAIN` or `EINTR`), it sets a repeating `ITIMER_REAL` alarm (12-second initial deadline, 100 ms interval) and waits in blocking `getrandom()` so the stock kernel can finish seeding its pool.
-- **`rng-seed` (32 bytes):** Reads 32 independent bytes with `GRND_NONBLOCK` so the incoming OpenWrt kernel initializes its CRNG immediately on boot.
+- **`kaslr-seed` (8 bytes)** lets the incoming kernel randomize its load address. If the first nonblocking read returns `EAGAIN` or `EINTR`, the loader retries with a blocking read and a 12-second timeout.
+- **`rng-seed` (32 bytes)** comes from a separate nonblocking read. OpenWrt can use it to initialize its cryptographic random number generator (CRNG) before userspace starts, including in failsafe mode.
 
-Any short, failed, or all-zero read aborts preparation, and seed values are never logged. On the reference Air Terminal 6 running Loader `1.1.0`, hardware checks confirmed `KASLR enabled` and `CRNG` ready at `0.000000 s` across both a failsafe boot and the following normal boot.
+A short, failed or all-zero final read aborts board preparation. The loader never logs the seeds.
+
+On the reference device, Loader `1.1.0` enabled KASLR and the kernel reported CRNG readiness at `0.000000 s` in both failsafe and the subsequent normal boot. We observed the same two results on a normal boot with Loader `1.1.2`. The timestamp is relative to the start of the OpenWrt kernel. Stock Linux has already started by then.
 
 ---
 
