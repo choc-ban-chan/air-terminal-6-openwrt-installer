@@ -395,7 +395,13 @@
     "result_unchanged": "Unchanged (skipped)",
     "result_fota_disabled": "Blocked on both slots",
     "result_fota_enabled": "Allowed on both slots",
-    "result_fota_mixed": "Mixed between slots"
+    "result_fota_mixed": "Mixed between slots",
+    "prog_scope_backup": "Backup received",
+    "prog_scope_activity": "Activity",
+    "prog_backup_read": "Reading",
+    "prog_backup_save": "Saving and checking received data",
+    "prog_backup_verify": "Checking and saving backup",
+    "prog_updated": "Time since last update:"
   },
   "ja": {
     "title": "Air Terminal 6",
@@ -793,6 +799,12 @@
     "result_unchanged": "変更不要（スキップ）",
     "result_fota_disabled": "両スロットでブロック中",
     "result_fota_enabled": "両スロットで許可",
-    "result_fota_mixed": "スロット間で状態が異なります"
+    "result_fota_mixed": "スロット間で状態が異なります",
+    "prog_scope_backup": "バックアップ受信量",
+    "prog_scope_activity": "処理状況",
+    "prog_backup_read": "読み取り中",
+    "prog_backup_save": "受信データを保存・照合中",
+    "prog_backup_verify": "バックアップを確認・保存中",
+    "prog_updated": "最終更新から"
   }
 }

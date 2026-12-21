@@ -175,6 +175,9 @@ def device_backup(session, directory, runtime=None):
     kind = backup.SNAPSHOT if installed or state['overlay']['installed'] else backup.STOCK
     directory.mkdir(mode=0o700)
     files = {}
+    report = getattr(session, 'backup_event', lambda value: None)
+    total, completed = sum(sizes.values()), 0
+    report(dict(stage='backup-read', bytes=0, total=total))
     for key, size in sizes.items():
         prefix = None
         if key in ('p26', 'p39'):
@@ -190,12 +193,32 @@ def device_backup(session, directory, runtime=None):
                 args = ('boot-read', key) if key.startswith('boot') else ('read', int(key[1:]), 0, size)
                 session.call(*args, target=output, limit=size, payload_hash=raw)
 
-        row = backup.save_image(directory, key, size, send, prefix)
+        # Report raw bytes received for this inventory only. A partial stream is
+        # never carried into the next item or credited as a completed item.
+        original_event = session.event
+        def item_event(value):
+            if not hasattr(session, 'backup_event'):
+                original_event(value)
+            elif value.get('stage') in ('read', 'boot-read'):
+                amount = value.get('bytes')
+                if type(amount) is int and 0 <= amount <= size:
+                    report(dict(stage='backup-save' if amount == size else 'backup-read', target=key, bytes=completed + amount, total=total))
+            else:
+                original_event(value)
+        report(dict(stage='backup-read', target=key, bytes=completed, total=total))
+        session.event = item_event
+        try:
+            row = backup.save_image(directory, key, size, send, prefix)
+        finally:
+            session.event = original_event
+        completed += size
+        report(dict(stage='backup-read', target=key, bytes=completed, total=total))
         files[key + '.bin.gz'] = row
         if prefix is not None:
             probe['prefix_sha256'] = row['squashfs_prefix_sha256']
         if key.startswith('p') and key != 'p43':
             state['protected'][key[1:]] = row['raw_sha256']
+    report(dict(stage='backup-verify', bytes=completed, total=total))
     if session.call('write-count')[0] != counter:
         raise ValueError('device changed during backup')
     if state['overlay']['prefix_bytes'] != state['fota']['b']['prefix_bytes']:

@@ -283,9 +283,6 @@ async function poll(id,action,opts){
   let bootStart=null;
   let waitPowerCount=0;
   let sawProbing=false;
-  let lastProgSig='';
-  let prevTargetKey='';
-  let prevBytes=0;
   const isPreview=!!(opts&&opts.preview);
   const isDryRun=!!(opts&&opts.dryRun);
   const isStatus=!!(opts&&opts.statusOnly);
@@ -308,7 +305,6 @@ async function poll(id,action,opts){
   function hideProgress(){
     const wrap=$('run-progress-wrap');
     if(wrap)wrap.hidden=true;
-    lastProgSig='';
   }
   function updateProgressUI(job,activeWork){
     const wrap=$('run-progress-wrap');
@@ -317,57 +313,29 @@ async function poll(id,action,opts){
     const finishing=job.phase==='finishing';
     if(!activeWork||(!p&&!finishing)){
       wrap.hidden=true;
-      lastProgSig='';
-      return;
+        return;
     }
     const stage=finishing?'finishing':String(p?.stage||'');
     const target=finishing?'':String(p?.target||'');
     const hasBytes=typeof p?.bytes==='number'&&Number.isFinite(p.bytes)&&p.bytes>=0;
     const hasTotal=typeof p?.total==='number'&&Number.isFinite(p.total)&&p.total>0;
-    const targetKey=stage+':'+target;
-    if(targetKey!==prevTargetKey){
-      prevTargetKey=targetKey;
-      prevBytes=0;
-    }
-    const bytes=hasBytes?p.bytes:0;
-    if(hasBytes)prevBytes=bytes;
-    const total=hasTotal?p.total:0;
-    const isRead=stage==='read'||stage==='boot-read';
-    const isVerifyStage=finishing||stage==='hash'||stage==='readback'||(isRead&&hasTotal&&bytes>=total&&job.status==='running');
-    const pct=hasTotal&&hasBytes?Math.min(100,Math.max(0,Math.floor(bytes/total*100))):null;
-    const sig=[typeof lang==='string'?lang:'',stage,target,hasBytes?bytes:-1,hasTotal?total:-1,isVerifyStage?1:0,job.status].join('|');
-    if(sig===lastProgSig&&!wrap.hidden)return;
-    lastProgSig=sig;
-
-    const scopeEl=$('run-progress-scope');
-    const pctEl=$('run-progress-pct');
-    const barEl=$('run-progress-bar');
-    const tgtEl=$('run-progress-target');
-    const bytesEl=$('run-progress-bytes');
-
+    const backup=stage.startsWith('backup-');
+    const bytes=hasBytes?p.bytes:0, total=hasTotal?p.total:0;
+    const valid=backup&&hasBytes&&hasTotal&&bytes<=total;
+    const age=Number.isFinite(job.progress_age_seconds)?Math.max(0,job.progress_age_seconds):null;
+    const scopeEl=$('run-progress-scope'), pctEl=$('run-progress-pct');
+    const barEl=$('run-progress-bar'), tgtEl=$('run-progress-target'), bytesEl=$('run-progress-bytes');
     wrap.hidden=false;
-    if(scopeEl)scopeEl.textContent=t(isVerifyStage?'prog_scope_verify':'prog_scope_area');
-    if(pctEl)pctEl.textContent=pct!==null?(pct+'%'):'';
+    if(scopeEl)scopeEl.textContent=t(backup?'prog_scope_backup':'prog_scope_activity');
+    if(pctEl)pctEl.textContent=valid&&stage==='backup-read'&&bytes<total?Math.floor(bytes/total*100)+'%':'';
     if(barEl){
-      if(pct!==null&&!finishing&&stage!=='hash'&&stage!=='readback'){
-        barEl.value=pct;
-        if(typeof barEl.setAttribute==='function')barEl.setAttribute('value',String(pct));
-      }else if(typeof barEl.removeAttribute==='function'){
-        barEl.removeAttribute('value');
-      }
+      if(valid&&stage==='backup-read'&&bytes<total)barEl.value=bytes/total*100;
+      else if(typeof barEl.removeAttribute==='function')barEl.removeAttribute('value');
     }
-    let stageLabel='';
-    if(finishing){
-      stageLabel=t('prog_stage_finishing');
-    }else if(isRead&&hasTotal&&bytes>=total&&job.status==='running'){
-      stageLabel=(target?target+' — ':'')+t('prog_stage_received_verifying');
-    }else{
-      const stageMap={read:'prog_stage_read','boot-read':'prog_stage_boot_read',hash:'prog_stage_hash',write:'prog_stage_write',readback:'prog_stage_readback'};
-      const lbl=stageMap[stage]?t(stageMap[stage]):stage;
-      stageLabel=lbl+(target?': '+target:'');
-    }
-    if(tgtEl)tgtEl.textContent=stageLabel;
-    if(bytesEl)bytesEl.textContent=hasBytes&&!finishing?fmtPair(bytes,total):'';
+    const stageMap={'backup-read':'prog_backup_read','backup-save':'prog_backup_save','backup-verify':'prog_backup_verify',read:'prog_stage_read','boot-read':'prog_stage_boot_read',hash:'prog_stage_hash',write:'prog_stage_write',readback:'prog_stage_readback',finishing:'prog_stage_finishing'};
+    if(tgtEl)tgtEl.textContent=(stageMap[stage]?t(stageMap[stage]):t('prog_scope_activity'))+(target?' · '+target:'');
+    if(bytesEl)bytesEl.textContent=backup&&hasBytes?fmtPair(bytes,valid?total:0):'';
+    $('progress-label').textContent=age===null?'':t('prog_updated')+' '+age+t('elapsed_unit');
   }
 
   try{
@@ -460,8 +428,7 @@ async function poll(id,action,opts){
         }
         if(!bootStart)bootStart=Date.now();
         const sec=Math.floor((Date.now()-bootStart)/1000);
-        const stg=job.progress&&job.progress.stage?' · '+job.progress.stage+(job.progress.target?' ('+job.progress.target+')':''):'';
-        $('progress-label').textContent=sec+t('elapsed_unit')+stg;
+        $('progress-label').textContent=sec+t('elapsed_unit');
         updateProgressUI(job,activeWork);
       }
 

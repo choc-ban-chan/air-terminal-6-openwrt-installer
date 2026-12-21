@@ -281,6 +281,8 @@ class App:
                 raise ApiError('Operation not found', 404)
             job = self.jobs[job_id]
             value = {key: val for key, val in job.items() if not key.startswith('_') and key != 'events'}
+            if job.get('_progress_at') is not None:
+                value['progress_age_seconds'] = max(0, int(time.monotonic() - job['_progress_at']))
             value['events'] = [e for e in job['events'] if e['sequence'] > after]
             value['can_cancel'] = job['phase'] in ('waiting', 'wait_power', 'booting') and (not job['_session'] or not job['_session'].attached.is_set())
             return value
@@ -317,6 +319,7 @@ class App:
                         job['plan'] = value['plan']
                     else:
                         job['progress'] = value
+                        job['_progress_at'] = time.monotonic()
                 self.event(job, 'progress', **value)
             if 'uart' in params:
                 from web_serial import prepare_early_shell_lan, send_bootstrap_line
@@ -336,6 +339,7 @@ class App:
             while True:
                 try:
                     session = Session(params['listen'], params['port'], self.runtime / 'air6-device-agent', progress)
+                    session.backup_event = progress
                     break
                 except OSError:
                     if job['_cancelled'] or time.monotonic() >= deadline:
