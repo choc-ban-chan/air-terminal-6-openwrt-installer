@@ -19,9 +19,9 @@ def main(args, work):
     disk, _ = fixture.synthetic_device_disk(work, boot_sectors=16)
     backup = work / 'standard'
     with fixture.flow.installer.loop(disk) as loop:
-        def call(action, *options, expected=0):
+        def call(action, *options, expected=0, reason=None):
             output = fixture.device_session('device-' + action, loop, work, args, expected=expected,
-                                            extra=options)
+                                            extra=options, reason=reason)
             if not expected:
                 return json.loads(output.splitlines()[-1])['result']
 
@@ -39,6 +39,8 @@ def main(args, work):
             struct.pack_into('<I', header, 1644, 1660)
             header[-1] = n
             write(n, header)
+        # Keep the byte-exact baseline compatible with the recovery FOTA policy.
+        call('fota', '--mode', 'disable')
         call('backup', backup)
         saved = json.loads((backup / 'manifest.json').read_text())['files']
         for running, target, root, boot in [('a', 'slot-b', 39, 38), ('b', 'slot-a', 26, 25)]:
@@ -108,6 +110,41 @@ def main(args, work):
 
         image = ['--sysupgrade', args.sysupgrade, '--sha256', digest(args.sysupgrade)]
         call('install', backup, *image, '--p43-sectors', 262144, '--p45-sectors', 262144, '--p44-sectors', 65536)
+        # Snapshot v1 from an installed synthetic layout, with live stock drift.
+        snapshot = work / 'maintenance-v1'
+        call('backup', snapshot)
+        manifest = json.loads((snapshot / 'manifest.json').read_text())
+        assert manifest['kind'] == 'maintenance-snapshot' and manifest['version'] == 1
+        call('boot-slot', '--slot', 'a')
+        args.early_a = True
+        def flip(number, offset):
+            with open(f'{loop}p{number}', 'r+b', buffering=0) as stream:
+                stream.seek(offset, os.SEEK_SET if offset >= 0 else os.SEEK_END)
+                before = stream.read(1)
+                assert len(before) == 1
+                stream.seek(-1, os.SEEK_CUR)
+                stream.write(bytes([before[0] ^ 0x5a]))
+                os.fsync(stream.fileno())
+        for n in (7, 8):
+            flip(n, 0)
+        flip(26, -1)
+        baseline = digest(disk)
+        original_boot = digest(f'{loop}p38')
+        flip(38, 0)
+        options = ['--target', 'p38', '--recovery-slot', 'a', '--backup', snapshot]
+        flip(13, 0)
+        rejected_disk = digest(disk)
+        call('selective-restore', *options, '--live-plan', expected=1, reason='firmware differs at p13')
+        assert digest(disk) == rejected_disk
+        flip(13, 0)
+        plan = call('selective-restore', *options, '--live-plan')['plan']
+        assert plan['targets'] == ['p38']
+        result = call('selective-restore', *options, '--plan-digest', plan['plan_digest'])
+        assert result['partitions'] == {'p38': 'restored'}
+        assert digest(f'{loop}p38') == original_boot and digest(disk) == baseline
+        print('PASS maintenance snapshot v1 A to B p38-only with p7/p8/p26 drift and protected p13 rejection; all other bytes retained', flush=True)
+        args.early_a = False
+        call('boot-slot', '--slot', 'b')
         paired = ['--target', 'openwrt', '--recovery-slot', 'a', *image]
         live = call('image-write', *paired, '--live-plan')['plan']
         call('image-write', *paired, '--plan-digest', live['plan_digest'])
