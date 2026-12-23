@@ -4,7 +4,7 @@
 
 Install and maintain **unsigned, standard OpenWrt (`sysupgrade.bin`)** on a **SoftBank Air Terminal 6** without opening the case, without SP Flash Tool, and without vendor signing keys.
 
-> **Release status:** This documentation describes the **Installer `2.0.0` / Loader `1.1.2` candidate package** (not yet publicly released). Review [Verification Status & Limitations](#verification-status--limitations) before running any write operation.
+> **Release status:** This documentation describes the **Installer `2.0.0` / Loader `1.1.3` candidate package** (not yet publicly released). Review [Verification Status & Limitations](#verification-status--limitations) before running any write operation.
 
 ## Before You Start
 
@@ -49,9 +49,9 @@ Both backup types contain 46 `.bin.gz` files plus `manifest.json` (`version: 1`)
    python3 installer/air6-install.py --version
    python3 installer/air6-web-ui.py --version
    ```
-   Both print `Air6 Installer 2.0.0 (Loader 1.1.2)`.
+   Both print `Air6 Installer 2.0.0 (Loader 1.1.3)`.
 2. **Stored loader in Slot B (maintenance screen / `device-inspect`):** Reads the `VERSION` file stored in Slot B's overlay (`p39`). Older loaders have no version metadata (`unversioned`), and a damaged or unexpected file may appear as `invalid` or `unreadable`. **A matching version number alone does not prove file integrity** — run the loader check in **Update Boot Loader** (or `device-loader-update --dry-run`) to compare the full SHA-256 of the installed kit.
-3. **Running loader (after OpenWrt boots):** Check `/proc/cmdline` in OpenWrt for **`air6_loader.version=1.1.2`**. This value is compiled into the loader itself and is not read from the overlay file, so it always identifies the loader that actually started the current boot.
+3. **Running loader (after OpenWrt boots):** Check `/proc/cmdline` in OpenWrt for **`air6_loader.version=1.1.3`**. This value is compiled into the loader itself and is not read from the overlay file, so it always identifies the loader that actually started the current boot.
 
 ### If stored and running versions differ (or no version appears)
 
@@ -62,7 +62,7 @@ Both backup types contain 46 `.bin.gz` files plus `manifest.json` (`version: 1`)
 
 - **Do not flash a direct-reading OpenWrt image on the `v1.0.0` loader.** Updating the PC installer or running OpenWrt `sysupgrade` does not update the loader in Slot B, and LuCI/SSH upgrades do not run installer compatibility checks.
 - The [MT7996 Wi-Fi warm-restart fix](loader/README.md#hardware-quiesce-and-handoff) is included in Loader `1.1.0` (absent in `v1.0.1`).
-- Updates accept the reviewed unversioned kit and Loader `1.1.0` by full kit SHA-256. The installer skips an identical bundled kit and rejects unknown or damaged kits.
+- Updates accept the reviewed unversioned kit and Loader versions `1.1.0` and `1.1.2` by full kit SHA-256. The installer skips an identical bundled kit and rejects unknown or damaged kits.
 
 ---
 
@@ -268,6 +268,10 @@ On the same unit, the web installer updated the loader from `1.1.0` to `1.1.2`. 
 With watchdog updates deliberately stopped, both the RAM and installed systems restarted and returned to OpenWrt. Both also stayed off during the shutdown observation period and booted after an AC power cycle. The tests did not interrupt writes.
 
 With both stock slots intact, we used the CLI to switch slots and inspected a backup from the stock A early shell. We previewed a restore of the B kernel alone and a restore of both B partitions. No partition image was written. Selecting B again restored the original boot record. Entering A before B Linux started required a separate UART test tool.
+
+### Hardware results with Loader `1.1.3`
+
+An earlier installer build used the same loader kit. We confirmed that OpenWrt booted from Slot B and that the installed loader reported `1.1.3`. The revised web interface has not yet been tested on the device.
 
 ### Offline and ARM64 Linux VM coverage
 

@@ -114,6 +114,8 @@ Both builds are reproducible (fixed `SOURCE_DATE_EPOCH=1796083200`, stripped, no
 
 ### 1. Build the Persistent Boot Loader (`kit/`)
 
+Run the commands below from the package root. For a Git checkout, download the original [kexec-tools archive](PROVENANCE.md) to `sources/kexec-tools-2.0.32.tar.xz`. Include it at that path in `installer-offline.tar` before generating `SOURCE.sha256`. Keep the archive out of Git. The offline package already contains it.
+
 Requirements: OpenWrt AArch64 musl toolchain, prepared Stock Linux `5.4.238` kernel build tree (`.config` SHA-256 `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` headers and static `libz.a` (see [PROVENANCE.md](PROVENANCE.md)), Python 3, `dtc` `1.7.0` or `1.7.2`, `xxd`, `patch`, and GNU Make. Keep the kernel compiler separate from the musl compiler; set `KERNEL_CROSS_COMPILE` if its prefix differs from `aarch64-linux-gnu-`.
 
 ```sh
@@ -121,7 +123,7 @@ export STAGING_DIR=/build/openwrt/staging_dir
 export PATH="$STAGING_DIR/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin:$PATH"
 export ZLIB_PREFIX="$STAGING_DIR/target-aarch64_cortex-a53_musl/usr"
 export STOCK_KERNEL_BUILD=/build/stock/output
-export KEXEC_ARCHIVE=/build/sources/kexec-tools-2.0.32.tar.xz
+export KEXEC_ARCHIVE="$PWD/sources/kexec-tools-2.0.32.tar.xz"
 export UTIL_LINUX_ARCHIVE=/build/sources/util-linux-2.42.2.tar.xz
 sh loader/build.sh ./kit
 ```
