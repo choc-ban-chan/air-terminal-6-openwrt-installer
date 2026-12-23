@@ -271,7 +271,7 @@ With both stock slots intact, we used the CLI to switch slots and inspected a ba
 
 ### Hardware results with Loader `1.1.3`
 
-An earlier installer build used the same loader kit. We confirmed that OpenWrt booted from Slot B and that the installed loader reported `1.1.3`. The revised web interface has not yet been tested on the device.
+An earlier installer build used the same loader kit. We confirmed that OpenWrt booted from Slot B and that the installed loader reported `1.1.3`. On Windows 11, we used the revised web interface to reinstall OpenWrt on an existing four-partition system. The device booted from Slot B with Loader `1.1.3`. Fresh installation and stock restoration were tested with an earlier installer build.
 
 ### Offline and ARM64 Linux VM coverage
 
