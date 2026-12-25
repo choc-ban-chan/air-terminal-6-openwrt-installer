@@ -1,30 +1,39 @@
-# Building & Testing Guide (SoftBank Air Terminal 6 Installer)
+# Building and Testing Guide (SoftBank Air Terminal 6 Installer)
 
 [日本語](BUILDING.ja.md) · [User Guide](README.md) · [Architecture](ARCHITECTURE.md) · [Loader Internals](loader/README.md) · [Provenance & Licenses](PROVENANCE.md)
 
-This guide covers reproducible builds for the persistent loader (`kit/`) and RAM runtime (`installer-runtime/`), version management, and unit/VM test suites.
+This guide explains how to build the persistent loader (`kit/`) and RAM runtime (`installer-runtime/`), manage versions, and run the unit and VM test suites.
 
 ---
 
 ## 1. Version Management
 
-`INSTALLER_VERSION` (`installer/versions.py`) and [`loader/VERSION`](loader/VERSION) (`MAJOR.MINOR.PATCH\n`) are versioned independently. After changing `loader/`:
+`INSTALLER_VERSION` (`installer/versions.py`) and [`loader/VERSION`](loader/VERSION) (`MAJOR.MINOR.PATCH\n`) use separate version numbers. After you change files under `loader/`:
 
 1. Regenerate `loader/SOURCES.sha256` from tracked files under `loader/`.
-2. Build `kit/` before `installer-runtime/` (`loader/build.sh` embeds `VERSION` into `air6-stock-s00` and copies it to `usr/libexec/air6-boot/VERSION`).
-3. Regenerate `SOURCE.sha256` (covering `loader/VERSION`, `installer/versions.py`, agent, `kit.tar`, and runtime manifests).
+2. Build `kit/` before you build `installer-runtime/`. `loader/build.sh` embeds `VERSION` into `air6-stock-s00` and copies `VERSION` to `usr/libexec/air6-boot/VERSION`.
+3. Regenerate `SOURCE.sha256`. Include `loader/VERSION`, `installer/versions.py`, the agent, `kit.tar`, and the runtime manifests.
 
 ---
 
 ## 2. Reproducible Builds from Source
 
-Both `kit/` and `installer-runtime/` build on ARM64 Linux using the OpenWrt AArch64 musl toolchain (`aarch64-openwrt-linux-musl-gcc`) with `SOURCE_DATE_EPOCH=1796083200`. Always pass a **non-existent output directory**.
+Build both `kit/` and `installer-runtime/` on ARM64 Linux. Use the OpenWrt AArch64 musl toolchain (`aarch64-openwrt-linux-musl-gcc`) with `SOURCE_DATE_EPOCH=1796083200`.
+
+**Rule:** Always pass a new output directory that does not exist yet.
 
 ### 2.1 Persistent Boot Loader (`kit/`)
 
-When building from a Git checkout, place `kexec-tools-2.0.32.tar.xz` (see [PROVENANCE.md](PROVENANCE.md)) at `sources/kexec-tools-2.0.32.tar.xz` (already bundled in the offline release archive).
+When you build from a Git checkout, put `kexec-tools-2.0.32.tar.xz` (see [PROVENANCE.md](PROVENANCE.md)) at `sources/kexec-tools-2.0.32.tar.xz`. The offline release archive already includes this file.
 
-**Prerequisites:** OpenWrt AArch64 musl toolchain, prepared stock Linux `5.4.238` build tree (`.config` SHA-256: `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`), `kexec-tools-2.0.32.tar.xz`, `util-linux-2.42.2.tar.xz`, target `zlib` (`libz.a`), Python 3, `dtc` 1.7.0/1.7.2, `xxd`, `patch`, GNU Make.
+**Prerequisites:**
+- OpenWrt AArch64 musl toolchain
+- Prepared stock Linux `5.4.238` build tree (`.config` SHA-256: `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`)
+- `kexec-tools-2.0.32.tar.xz` and `util-linux-2.42.2.tar.xz`
+- Target `zlib` (`libz.a`)
+- Python 3, `dtc` 1.7.0 or 1.7.2, `xxd`, `patch`, and GNU Make
+
+Run these commands to build `kit/`:
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -36,11 +45,17 @@ export UTIL_LINUX_ARCHIVE=/build/sources/util-linux-2.42.2.tar.xz
 sh loader/build.sh ./kit
 ```
 
-`loader/build.sh` verifies `SOURCES.sha256`, `.config`, the compiled `air6-memory-map.dtb` hash (`0e1093fa74bddb3e65bf8bc1f20eabf61f3432733322359242c2e31cb7128671`), and `stock-abi.symvers` for all 5 `.ko` modules, then emits `kit/usr/libexec/air6-boot/SHA256SUMS`.
+`loader/build.sh` verifies these items before it creates `kit/usr/libexec/air6-boot/SHA256SUMS`:
+- `SOURCES.sha256`
+- `.config`
+- Compiled `air6-memory-map.dtb` hash (`0e1093fa74bddb3e65bf8bc1f20eabf61f3432733322359242c2e31cb7128671`)
+- `stock-abi.symvers` for all 5 `.ko` modules
 
 ### 2.2 RAM Installer Runtime (`installer-runtime/`)
 
-Place the verified `kit/` directory at the repository root before running (requires `e2fsprogs-1.47.4.tar.xz` and `util-linux-2.42.2.tar.xz`).
+1. Put the verified `kit/` directory at the repository root.
+2. Verify that `e2fsprogs-1.47.4.tar.xz` and `util-linux-2.42.2.tar.xz` are available.
+3. Run these commands to build `./ram-runtime`:
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -55,6 +70,8 @@ sh installer-runtime/build.sh ./ram-runtime
 ## 3. Running Tests
 
 ### 3.1 Host Unit Tests (macOS / Linux / Windows)
+
+Run these commands on your host PC:
 
 ```sh
 python3 tests/test-images.py -v
@@ -76,6 +93,8 @@ python3 tests/test-web-gui.py   # if Node.js is installed
 
 ### 3.2 Loader Fault-Path Tests (Linux)
 
+Run these commands on Linux to run the loader fault-path tests:
+
 ```sh
 work=$(mktemp -d)
 cp -R loader/kexec-mod/user "$work/"
@@ -88,6 +107,8 @@ cc -D_GNU_SOURCE -Iloader/fit tests/test-write.c -o "$work/test-write"
 
 ### 3.3 Release Archive Checksums
 
+Run these commands to verify archive checksums and version strings:
+
 ```sh
 shasum -a 256 -c SOURCE.sha256
 (cd kit/usr/libexec/air6-boot && shasum -a 256 -c SHA256SUMS)
@@ -99,7 +120,10 @@ cmp loader/VERSION kit/usr/libexec/air6-boot/VERSION
 
 ### 3.4 ARM64 Linux VM Integration Suite
 
-Run inside a disposable loopback-only ARM64 Linux VM (`kexec_load` + partitioned loop devices, no physical disks). Pre-build `tests/stock-fixture.c`, `rng-fixture.c`, and `device-fixture.c` with `-Os -fPIC -shared -nostdlib`.
+**Caution:** Run these tests only inside a disposable loopback-only ARM64 Linux VM. The VM needs `kexec_load` and partitioned loop devices. Do not attach physical disks.
+
+1. Build `tests/stock-fixture.c`, `rng-fixture.c`, and `device-fixture.c` with `-Os -fPIC -shared -nostdlib`.
+2. Run the integration suite:
 
 ```sh
 sudo unshare --mount --propagation private python3 tests/test-flow.py \

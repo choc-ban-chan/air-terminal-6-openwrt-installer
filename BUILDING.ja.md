@@ -1,30 +1,39 @@
-# ビルドとテストガイド（SoftBank Air ターミナル 6 インストーラー）
+# ビルドと試験ガイド（SoftBank Air ターミナル 6 インストーラー）
 
-[English](BUILDING.md) · [利用ガイド](README.ja.md) · [仕組みと技術資料](ARCHITECTURE.ja.md) · [ローダー技術資料（英語）](loader/README.md) · [出典とライセンス（英語）](PROVENANCE.md)
+[English](BUILDING.md) · [ユーザーガイド](README.ja.md) · [アーキテクチャ](ARCHITECTURE.ja.md) · [ローダー内部設計](loader/README.ja.md) · [出典とライセンス](PROVENANCE.md)
 
-この文書では、常設ローダー（`kit/`）と RAM 実行環境（`installer-runtime/`）の再現ビルド、バージョン管理、および単体・VM テストの実行手順を説明します。
+この文書では、常設ローダー（`kit/`）と RAM 実行環境（`installer-runtime/`）の再現ビルド、バージョン管理、単体・VM テストの実行手順を説明します。
 
 ---
 
 ## 1. バージョン管理
 
-インストーラー版（`installer/versions.py` の `INSTALLER_VERSION`）とローダー版（[`loader/VERSION`](loader/VERSION)、`MAJOR.MINOR.PATCH\n`）は独立して管理します。ローダーを更新したときは次の順で再生成します。
+`INSTALLER_VERSION`（`installer/versions.py`）と [`loader/VERSION`](loader/VERSION)（`MAJOR.MINOR.PATCH\n`）は別々に管理します。`loader/` 配下を変更したら、次の順で更新します。
 
-1. `loader/` 配下の Git 管理ファイルから `loader/SOURCES.sha256` を再生成。
-2. `installer-runtime/` より先に `kit/` をビルド（`loader/build.sh` が `VERSION` をバイナリへ埋め込み、`usr/libexec/air6-boot/VERSION` へ配置）。
-3. `SOURCE.sha256` を更新（`loader/VERSION`, `installer/versions.py`, エージェント, `kit.tar`, マニフェストを含む）。
+1. `loader/` 配下の追跡ファイルから `loader/SOURCES.sha256` を再生成します。
+2. `installer-runtime/` より先に `kit/` をビルドします。`loader/build.sh` が `VERSION` を `air6-stock-s00` に埋め込み、`usr/libexec/air6-boot/VERSION` へコピーします。
+3. `SOURCE.sha256` を再生成します。`loader/VERSION`、`installer/versions.py`、エージェント、`kit.tar`、ランタイムマニフェストを含めます。
 
 ---
 
 ## 2. ソースからの再現ビルド
 
-ローダーと RAM 実行環境は、ARM64 Linux 上で OpenWrt AArch64 musl ツールチェーン（`aarch64-openwrt-linux-musl-gcc`）を使い、`SOURCE_DATE_EPOCH=1796083200` で再現ビルドします。出力先には**存在しない新規ディレクトリ**を指定してください。
+`kit/` と `installer-runtime/` はどちらも ARM64 Linux 上でビルドします。OpenWrt AArch64 musl ツールチェーン（`aarch64-openwrt-linux-musl-gcc`）と `SOURCE_DATE_EPOCH=1796083200` を使います。
+
+**ルール：** 出力先には、必ずまだ存在しない新しいディレクトリを指定してください。
 
 ### 2.1 常設ブートローダー（`kit/`）
 
-Git チェックアウトからビルドする場合は、[PROVENANCE.md](PROVENANCE.md) に記載の `kexec-tools-2.0.32.tar.xz` を `sources/kexec-tools-2.0.32.tar.xz` に配置してください（オフライン配布アーカイブには同梱済み）。
+Git チェックアウトからビルドする場合は、`kexec-tools-2.0.32.tar.xz`（[PROVENANCE.md](PROVENANCE.md) 参照）を `sources/kexec-tools-2.0.32.tar.xz` に配置してください。オフラインリリースアーカイブには同梱済みです。
 
-**必要なもの:** OpenWrt AArch64 musl ツールチェーン、純正 Linux `5.4.238` ビルドツリー（`.config` SHA-256: `17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`）、`kexec-tools-2.0.32.tar.xz`、`util-linux-2.42.2.tar.xz`、ターゲット用 `zlib`（`libz.a`）、Python 3、`dtc` 1.7.0/1.7.2、`xxd`、`patch`、GNU Make。
+**前提条件：**
+- OpenWrt AArch64 musl ツールチェーン
+- 準備済みの純正 Linux `5.4.238` ビルドツリー（`.config` SHA-256：`17c7f1a6ef49bfae4f4b74fbd59ac98fa01b05a6c80dab3daf0d200cfaf47c21`）
+- `kexec-tools-2.0.32.tar.xz` と `util-linux-2.42.2.tar.xz`
+- ターゲット用 `zlib`（`libz.a`）
+- Python 3、`dtc` 1.7.0 または 1.7.2、`xxd`、`patch`、GNU Make
+
+次のコマンドを実行して `kit/` をビルドします。
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -36,11 +45,17 @@ export UTIL_LINUX_ARCHIVE=/build/sources/util-linux-2.42.2.tar.xz
 sh loader/build.sh ./kit
 ```
 
-`loader/build.sh` は `SOURCES.sha256`・`.config`・`air6-memory-map.dtb` ハッシュ（`0e1093fa74bddb3e65bf8bc1f20eabf61f3432733322359242c2e31cb7128671`）・5 本の `.ko` の `stock-abi.symvers` を自動検証し、`kit/usr/libexec/air6-boot/SHA256SUMS` を生成します。
+`loader/build.sh` は、次の項目を検証してから `kit/usr/libexec/air6-boot/SHA256SUMS` を生成します。
+- `SOURCES.sha256`
+- `.config`
+- コンパイル済み `air6-memory-map.dtb` のハッシュ（`0e1093fa74bddb3e65bf8bc1f20eabf61f3432733322359242c2e31cb7128671`）
+- 5 個の `.ko` モジュールすべてに対する `stock-abi.symvers`
 
-### 2.2 RAM 実行環境（`installer-runtime/`）
+### 2.2 RAM インストーラー実行環境（`installer-runtime/`）
 
-確認済みの `kit/` をリポジトリ直下に配置してから実行します（`e2fsprogs-1.47.4.tar.xz` と `util-linux-2.42.2.tar.xz` が必要）。
+1. 検証済みの `kit/` ディレクトリをリポジトリルートに配置します。
+2. `e2fsprogs-1.47.4.tar.xz` と `util-linux-2.42.2.tar.xz` が利用可能であることを確認します。
+3. 次のコマンドを実行して `./ram-runtime` をビルドします。
 
 ```sh
 export STAGING_DIR=/build/openwrt/staging_dir
@@ -54,7 +69,9 @@ sh installer-runtime/build.sh ./ram-runtime
 
 ## 3. テストの実行
 
-### 3.1 PC 側単体テスト（macOS / Linux / Windows）
+### 3.1 ホスト単体テスト（macOS / Linux / Windows）
+
+PC 上で次のコマンドを実行します。
 
 ```sh
 python3 tests/test-images.py -v
@@ -71,10 +88,12 @@ python3 tests/test-web-serial.py -v
 python3 tests/test-fota-parser.py
 python3 tests/test-fit-profile.py -v
 python3 tests/test-retire.py loader/modules/air6_power_retire.c /tmp/air6-retire-test
-python3 tests/test-web-gui.py   # Node.js がある場合
+python3 tests/test-web-gui.py   # Node.js 導入時のみ
 ```
 
 ### 3.2 ローダー異常系テスト（Linux）
+
+ローダーの異常系テストを実行するため、Linux 上で次のコマンドを実行します。
 
 ```sh
 work=$(mktemp -d)
@@ -86,7 +105,9 @@ cc -D_GNU_SOURCE -Iloader/fit tests/test-write.c -o "$work/test-write"
 (cd "$work" && ./test-write && ./test-redir)
 ```
 
-### 3.3 配布パッケージのチェックサム検証
+### 3.3 リリースアーカイブのチェックサム検証
+
+次のコマンドでチェックサムとバージョン文字列を確認します。
 
 ```sh
 shasum -a 256 -c SOURCE.sha256
@@ -97,9 +118,12 @@ python3 installer/air6-web-ui.py --version
 cmp loader/VERSION kit/usr/libexec/air6-boot/VERSION
 ```
 
-### 3.4 ARM64 Linux VM 結合テスト
+### 3.4 ARM64 Linux VM 統合テスト
 
-ループバック限定の使い捨て ARM64 Linux VM（`kexec_load`・loop デバイス対応、物理ディスクなし）で実行します。事前に `tests/stock-fixture.c`・`rng-fixture.c`・`device-fixture.c` を `-Os -fPIC -shared -nostdlib` でビルドしておきます。
+**注意：** これらのテストは、必ず使い捨てのループバック専用 ARM64 Linux VM 内で実行してください。VM には `kexec_load` とパーティション分割可能なループデバイスが必要です。物理ディスクは接続しないでください。
+
+1. `tests/stock-fixture.c`、`rng-fixture.c`、`device-fixture.c` を `-Os -fPIC -shared -nostdlib` でビルドします。
+2. 次の統合テストを実行します。
 
 ```sh
 sudo unshare --mount --propagation private python3 tests/test-flow.py \
